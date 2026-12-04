@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local-only management portal. No arbitrary shell execution."""
 import base64
+import operations as opslib
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -57,16 +58,34 @@ def page(message=""):
         if projects:
             edit+=form("projects",select("user",users)+select("values",projects,True)+select("change",["Add","Remove"]),"Update projects")
         edit+=form("status",select("user",users)+select("change",["Disable","Enable"]),"Update status")
+    if users:
+        edit+=form("password",select("user",users)+'<input type="password" name="password" placeholder="New password" required>',"Reset password")
     ops=form("health","","System health")+form("permissions","","Effective permissions")
     if not LAB:
         ops+=form("backup","","Start backup")+form("backup-status","","Backup status")
     else:
-        ops+='<p>Lab backup and OAuth: use Docker Lab menu 9.</p>'
+        ops+='<p>Google OAuth: connect using Docker Lab menu 9; backup and restore below.</p>'
+    target=select("target",["local","drive"]) if LAB else ""
+    backup=form("snapshots",target,"List snapshots")+form("check",target,"Check repository")+form("restore",target+'<input name="snapshot" placeholder="Snapshot ID or latest" required><input name="confirm" placeholder="Type RESTORE" required>',"Restore to staging")
+    if LAB:
+        backup+=form("lab-init",target+'<input name="confirm" placeholder="Type INIT" required>',"Initialize lab repository")+form("lab-backup",target,"Backup now")
+    backup+=form("drive-check","","Google Drive connection / quota")
+    setup='<p>Initial disk selection, firewall, Google OAuth and UPS configuration remain in setup.sh on the trusted console.</p>'
+    vpn='<p>VPN provisioning requires a real Ubuntu host.</p>'
+    if not LAB:
+        setup+=form("inventory","","Disk inventory")+form("verify","","Verify configuration")
+        vpn=form("vpn-status","","Peer status")+form("vpn-add",'<input name="peer" placeholder="Client name" required><input name="octet" type="number" min="2" max="254" required><input name="hostname" placeholder="name.duckdns.org" required>',"Add peer")+form("vpn-revoke",'<input name="peer" placeholder="Client name" required><input name="confirm" placeholder="Type REVOKE" required>',"Revoke peer")
+        ops+=form("archive",'<input name="project" placeholder="PRJ001" required><input name="confirm" placeholder="Type COPY (project offline)" required>',"Copy to archive")
+    jobrows=''.join('<details><summary>'+esc(k+" | "+j["action"]+" | "+j["status"]+" | "+j["time"])+'</summary><pre>'+esc(j["output"])+'</pre></details>' for k,j in opslib.jobs())
+    extra='<section id="setup"><h2>Setup</h2>'+setup+'</section><section id="vpn"><h2>VPN</h2>'+vpn+'</section><section id="backup"><h2>Backup & Restore</h2>'+backup+'</section><section id="jobs"><h2>Jobs</h2><a href="/#jobs">Refresh jobs</a>'+jobrows+'</section>'
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Storage Portal</title><style>
-    *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172334;font:15px system-ui}header{background:#15263c;color:white;padding:22px 5%}main{max-width:1150px;margin:auto;padding:24px}nav a{color:#dbeafe;margin-right:18px}section{background:white;border:1px solid #dce4ed;border-radius:12px;padding:22px;margin-bottom:18px}h2{margin-top:0}form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}input,select,button{font:inherit;padding:10px;border:1px solid #b8c5d4;border-radius:6px}button{background:#145b9c;color:white;cursor:pointer}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #e2e8f0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eaf0f6;padding:14px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}</style></head><body><header><h1>Storage Management</h1><nav><a href="#users">Users</a><a href="#projects">Projects</a><a href="#operations">Operations</a></nav></header><main>"""+(
-    '<section><h2>Result</h2><pre>'+esc(message)+'</pre></section>' if message else '')+'<div class="cards"><section><h2>'+str(len(users))+' Users</h2></section><section><h2>'+str(len(projects))+' Projects</h2></section><section><h2>'+('Docker Lab' if LAB else 'Production')+'</h2></section></div><section id="users"><h2>Users & roles</h2><table><tr><th>User</th><th>Roles</th><th>Projects</th><th>Status</th></tr>'+rows+'</table>'+form("user",'<input name="user" placeholder="Username" required><input name="password" type="password" placeholder="SMB password" required>'+select("values",ROLES,True),"Create user")+edit+'</section><section id="projects"><h2>Projects</h2><p>'+esc(", ".join(projects))+'</p>'+form("project",'<input name="project" placeholder="PRJ001" required>',"Create project")+'</section><section id="operations"><h2>Operations</h2>'+ops+'</section></main></body></html>'
+    *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172334;font:15px system-ui}header{background:#15263c;color:white;padding:22px 5%}main{max-width:1150px;margin:auto;padding:24px}nav a{color:#dbeafe;margin-right:18px}section{background:white;border:1px solid #dce4ed;border-radius:12px;padding:22px;margin-bottom:18px}h2{margin-top:0}form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}input,select,button{font:inherit;padding:10px;border:1px solid #b8c5d4;border-radius:6px}button{background:#145b9c;color:white;cursor:pointer}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #e2e8f0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eaf0f6;padding:14px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}</style></head><body><header><h1>Storage Management</h1><nav><a href="#users">Users</a><a href="#projects">Projects</a><a href="#operations">Operations</a><a href="#setup">Setup</a><a href="#vpn">VPN</a><a href="#backup">Backup</a><a href="#jobs">Jobs</a></nav></header><main>"""+(
+    '<section><h2>Result</h2><pre>'+esc(message)+'</pre></section>' if message else '')+'<div class="cards"><section><h2>'+str(len(users))+' Users</h2></section><section><h2>'+str(len(projects))+' Projects</h2></section><section><h2>'+('Docker Lab' if LAB else 'Production')+'</h2></section></div><section id="users"><h2>Users & roles</h2><table><tr><th>User</th><th>Roles</th><th>Projects</th><th>Status</th></tr>'+rows+'</table>'+form("user",'<input name="user" placeholder="Username" required><input name="password" type="password" placeholder="SMB password" required>'+select("values",ROLES,True),"Create user")+edit+'</section><section id="projects"><h2>Projects</h2><p>'+esc(", ".join(projects))+'</p>'+form("project",'<input name="project" placeholder="PRJ001" required>',"Create project")+'</section><section id="operations"><h2>Operations</h2>'+ops+'</section>'+extra+'</main></body></html>'
 
 def execute(f):
+    action=f.get("action",[""])[0]
+    if action in opslib.ACTIONS:
+        return opslib.submit(action,f)
     loader = importlib.machinery.SourceFileLoader('storage_admin', '/usr/local/sbin/storage-admin')
     spec = importlib.util.spec_from_loader(loader.name, loader)
     admin = importlib.util.module_from_spec(spec)
@@ -107,6 +126,12 @@ def execute_locked(f, admin):
         admin.save()
         admin.sync()
         return "User created."
+    elif action=="password":
+        pw=one("password")
+        if user not in users or not 12<=len(pw)<=128 or any(ord(c)<32 for c in pw):
+            raise ValueError("Invalid user or password")
+        run(["smbpasswd","-s",user],pw+"\n"+pw+"\n")
+        return "Password reset."
     elif action=="project":
         p=one("project").upper()
         if not re.fullmatch(r"PRJ[0-9]{3,8}|FINANCE|LIBRARY",p) or p in projects:

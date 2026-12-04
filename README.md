@@ -9,8 +9,8 @@ Bộ cài đặt tương tác cho Ubuntu Server 24.04 LTS chuyên dụng, phục
 
 1. Đọc [hướng dẫn triển khai](GUIDE.md) và [an toàn ổ đĩa](docs/01-disk-safety.md).
 2. Sao lưu dữ liệu cũ, chuẩn bị console trực tiếp, DuckDNS, Google Drive và quyền router.
-3. Chạy `sudo bash setup.sh`, chọn 20 để inventory, sau đó 14 để guided setup.
-4. Chọn 19 chạy backup đầu tiên, 17 restore thử, 13 kiểm tra hệ thống.
+3. Chạy `sudo bash setup.sh`, chọn `14` để inventory phần cứng, sau đó chọn `1` để guided setup (hoặc chạy từng bước 2 → 13).
+4. Chạy `sudo bash operation.sh`, chọn `1` tạo project/user, `4` chạy backup đầu tiên, `6` restore thử, `3` kiểm tra hệ thống.
 5. Hoàn thành [checklist nghiệm thu](ACCEPTANCE.md) trước khi đưa dữ liệu thật vào.
 
 ## Tài liệu
@@ -21,6 +21,8 @@ Bộ cài đặt tương tác cho Ubuntu Server 24.04 LTS chuyên dụng, phục
 - [03 — Quản trị người dùng và dự án](docs/03-operations.md)
 - [04 — Backup và DR](docs/04-backup-dr.md)
 - [05 — Kiểm thử, giới hạn và troubleshooting](docs/05-validation.md)
+- [RBAC Matrix — Bảng phân quyền đa vai trò](docs/RBAC-MATRIX.md)
+- [Docker Lab — Môi trường kiểm thử không phá dữ liệu](docker-lab/README.md)
 - [Hướng dẫn tổng thể](GUIDE.md)
 
 Không commit token, mật khẩu, private key hoặc dữ liệu khách hàng. Không dùng installer trên máy có dịch vụ Samba/firewall hiện hữu mà chưa đánh giá migration.

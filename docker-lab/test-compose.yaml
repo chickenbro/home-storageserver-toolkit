@@ -7,8 +7,12 @@ services:
       - state:/var/lib/toolkit
       - samba:/var/lib/samba
       - accounts:/accounts
+      - backup:/lab-backup
+      - restore:/lab-restore
 volumes:
   data:
   state:
   samba:
   accounts:
+  backup:
+  restore:

@@ -10,8 +10,8 @@ PY
 read -rp 'Local console available? Type APPLY: ' yes
 [[ $yes == APPLY ]] || exit 1
 mkdir -p /etc/nftables.d
-nft list ruleset > /root/nftables-before-storage.nft
-cat > /etc/nftables.d/storage.nft <<EOF
+nft list ruleset >/root/nftables-before-storage.nft
+cat >/etc/nftables.d/storage.nft <<EOF
 table inet storage_guard {
  chain input {
  type filter hook input priority 0; policy drop;
@@ -33,10 +33,16 @@ table inet storage_guard {
  }
 }
 EOF
-{ if nft list table inet storage_guard >/dev/null 2>&1; then echo "delete table inet storage_guard"; fi; cat /etc/nftables.d/storage.nft; } | nft -c -f -
+{
+    if nft list table inet storage_guard >/dev/null 2>&1; then echo "delete table inet storage_guard"; fi
+    cat /etc/nftables.d/storage.nft
+} | nft -c -f -
 # dedicated server only; preserve other tables
-{ if nft list table inet storage_guard >/dev/null 2>&1; then echo "delete table inet storage_guard"; fi; cat /etc/nftables.d/storage.nft; } | nft -f -
-cat > /etc/systemd/system/storage-firewall.service <<EOF
+{
+    if nft list table inet storage_guard >/dev/null 2>&1; then echo "delete table inet storage_guard"; fi
+    cat /etc/nftables.d/storage.nft
+} | nft -f -
+cat >/etc/systemd/system/storage-firewall.service <<EOF
 [Unit]
 After=nftables.service
 Before=smbd.service
@@ -53,4 +59,5 @@ set -euo pipefail
 { if nft list table inet storage_guard >/dev/null 2>&1; then echo 'delete table inet storage_guard'; fi; cat /etc/nftables.d/storage.nft; } | nft -f -
 SH
 chmod 755 /usr/local/sbin/storage-firewall-apply
-systemctl daemon-reload; systemctl enable storage-firewall.service
+systemctl daemon-reload
+systemctl enable storage-firewall.service

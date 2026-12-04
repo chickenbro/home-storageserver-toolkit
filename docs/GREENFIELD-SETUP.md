@@ -132,12 +132,12 @@ Director RW mọi project; Accountant RW FINANCE; System Admin và Backup Operat
 
 ## 09. Cài máy nhân viên Windows
 Admin gửi riêng thư mục client-setup (không cần toàn repo), file VPN cá nhân, username Samba và mật khẩu qua kênh bảo mật.
-1. Giải nén thư mục, double-click install.cmd, chấp nhận UAC. Script cài WireGuard bằng winget. Nếu thiếu winget, cài Microsoft App Installer hoặc WireGuard từ https://www.wireguard.com/install/. Không cần cài Git Bash.
+1. Giải nén thư mục, double-click `install.cmd`, chọn `1` (`Production`), chấp nhận UAC. Script cài WireGuard bằng winget. Nếu thiếu winget, cài Microsoft App Installer hoặc WireGuard từ https://www.wireguard.com/install/. Không cần cài Git Bash.
 2. Mở WireGuard > Import tunnel(s) from file > chọn file .conf cá nhân. Kiểm tra AllowedIPs đúng 10.10.10.1/32, không DNS override.
 3. Activate. Lần đầu thử từ hotspot điện thoại, không chỉ Wi-Fi văn phòng.
-4. Double-click connect-storage.cmd (không Run as administrator). Nhập PRJ001, Z, designer01, mật khẩu khi được hỏi. Explorer mở Z:.
+4. Double-click `connect-storage.cmd` (không Run as administrator), chọn `1` (`Production VPN`). Chọn hoặc nhập `PRJ001`, ổ `Z`, tài khoản `designer01`, mật khẩu khi được hỏi. Explorer mở `Z:`. Nếu map thêm dự án thứ hai (`PRJ002`, `LIBRARY`) sang ổ `Y:`, script tự tái sử dụng phiên SMB hiện hữu để tránh lỗi Windows 1219.
 5. Mở CAD trên PC, tạo file thử trong Z:, lưu, đóng, mở lại. Viewer chỉ được đọc. Không dùng chung một file CAD đồng thời nếu phần mềm không hỗ trợ.
-6. Hằng ngày bật VPN, chạy connect-storage.cmd. Khi xong, lưu và đóng CAD, chạy disconnect-storage.cmd, nhập Z, rồi Deactivate VPN.
+6. Hằng ngày bật VPN, chạy `connect-storage.cmd` (chọn `1`). Khi xong, lưu và đóng CAD, chạy `disconnect-storage.cmd` (chọn `1` nhập `Z`, hoặc chọn `2` để ngắt tất cả ổ lưu trữ), rồi Deactivate VPN.
 Nếu ở văn phòng có thể map trực tiếp \\IP-LAN-SERVER\PRJ001 bằng Explorer > This PC > Map network drive; client script mặc định dùng VPN IP.
 
 ## 10. Kiểm tra Internet cá nhân

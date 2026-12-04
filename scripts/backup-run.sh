@@ -4,7 +4,10 @@ mountpoint -q /storage/projects
 mountpoint -q /archive
 stamp=backup-$(date -u +%Y%m%dT%H%M%SZ)
 zfs snapshot -r storage/projects@"$stamp"
-cleanup(){ zfs destroy -r storage/projects@"$stamp" || true; zfs destroy -r archive@"$stamp" || true; }
+cleanup() {
+    zfs destroy -r storage/projects@"$stamp" || true
+    zfs destroy -r archive@"$stamp" || true
+}
 trap cleanup EXIT
 zfs snapshot -r archive@"$stamp"
 # Bind each dataset snapshot into a stable path in a private mount namespace.

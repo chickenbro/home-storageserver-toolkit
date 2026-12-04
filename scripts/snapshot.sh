@@ -2,7 +2,7 @@
 set -euo pipefail
 mkdir -p /etc/sanoid
 [[ ! -f /etc/sanoid/sanoid.conf ]] || cp -a /etc/sanoid/sanoid.conf /etc/sanoid/sanoid.conf.bak
-cat > /etc/sanoid/sanoid.conf <<EOF
+cat >/etc/sanoid/sanoid.conf <<EOF
 [storage/projects]
 use_template = production
  recursive = yes

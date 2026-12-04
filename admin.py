@@ -1,109 +1,438 @@
 #!/usr/bin/env python3
-import os, subprocess as s, pathlib as P, json, re, fcntl, tempfile
-B=P.Path('/storage/projects'); D=P.Path('/var/lib/toolkit'); C=P.Path('/etc/samba/smb.conf'); local=os.getenv('STORAGE_BACKEND')=='local'
-roles=['System Admin','Director','Project Manager','Designer','Viewer','Accountant','Backup Operator']
-def call(*a): s.run(a,check=True)
-def out(*a): return s.check_output(a,text=True).strip()
-def group(g):
- if s.run(['getent','group',g],stdout=s.DEVNULL).returncode: call('groupadd',g)
-def pick(xs):
- for i,x in enumerate(xs,1): print(i,x)
- n=int(input('Select (0 cancel): '));
- if not 1<=n<=len(xs): raise ValueError('Cancelled')
- return xs[n-1]
-def pick_many(items):
- for i, item in enumerate(items, 1):
-  print(i, item)
- raw = input('Select multiple (e.g. 3,4,6; 0 cancel): ').strip()
- if raw == '0': raise ValueError('Cancelled')
- numbers = [int(x.strip()) for x in raw.split(',')]
- if not numbers or any(n < 1 or n > len(items) for n in numbers):
-  raise ValueError('Invalid selection')
- return [items[n-1] for n in dict.fromkeys(numbers)]
+import datetime
+import fcntl
+import getpass
+import json
+import os
+import pathlib as P
+import re
+import shutil
+import subprocess as s
+import sys
+import tempfile
 
-def mode(u,p):
- r=u['roles']
- if u.get('disabled'): return 'none'
- if 'Director' in r:return 'rw'
- if p=='FINANCE':return 'rw' if 'Accountant' in r else 'none'
- if p=='LIBRARY':return 'ro' if set(r)&{'Designer','Viewer','Project Manager'} else 'none'
- if p not in u['projects']:return 'none'
- return 'rw' if set(r)&{'Designer','Project Manager'} else 'ro' if 'Viewer' in r else 'none'
-def gs(p):return ['st_'+p.lower()+'_rw','st_'+p.lower()+'_ro']
+B = P.Path("/storage/projects")
+D = P.Path("/var/lib/toolkit")
+C = P.Path("/etc/samba/smb.conf")
+local = os.getenv("STORAGE_BACKEND") == "local"
+roles = [
+    "System Admin",
+    "Director",
+    "Project Manager",
+    "Designer",
+    "Viewer",
+    "Accountant",
+    "Backup Operator",
+]
+db = {"users": {}, "projects": []}
+
+
+def call(*a):
+    s.run(a, check=True)
+
+
+def out(*a):
+    return s.check_output(a, text=True).strip()
+
+
+def group(g):
+    if s.run(["getent", "group", g], stdout=s.DEVNULL).returncode:
+        call("groupadd", g)
+
+
+def user_exists(u):
+    return s.run(["id", "-u", u], stdout=s.DEVNULL, stderr=s.DEVNULL).returncode == 0
+
+
+def pick(xs, prompt="Select (0 cancel): "):
+    if not xs:
+        raise ValueError("No items available")
+    for i, x in enumerate(xs, 1):
+        print(f"{i}. {x}")
+    raw = input(prompt).strip()
+    if raw == "0":
+        raise ValueError("Cancelled")
+    n = int(raw)
+    if not 1 <= n <= len(xs):
+        raise ValueError("Invalid selection")
+    return xs[n - 1]
+
+
+def pick_many(items, prompt="Select multiple (e.g. 3,4,6; 0 cancel): "):
+    if not items:
+        raise ValueError("No items available")
+    for i, item in enumerate(items, 1):
+        print(f"{i}. {item}")
+    raw = input(prompt).strip()
+    if raw == "0":
+        raise ValueError("Cancelled")
+    if not raw:
+        raise ValueError("Invalid selection")
+    numbers = [int(x.strip()) for x in raw.split(",")]
+    if not numbers or any(n < 1 or n > len(items) for n in numbers):
+        raise ValueError("Invalid selection")
+    return [items[n - 1] for n in dict.fromkeys(numbers)]
+
+
+def read_password():
+    reader = getpass.getpass if sys.stdin.isatty() else input
+    p1 = reader("New SMB password: ")
+    p2 = reader("Retype new SMB password: ")
+    if not p1:
+        raise ValueError("Password cannot be empty")
+    if p1 != p2:
+        raise ValueError("Passwords do not match")
+    return p1
+
+
+def set_smb_password(u, create=False):
+    pw = read_password()
+    cmd = ["smbpasswd", "-s", "-a", u] if create else ["smbpasswd", "-s", u]
+    s.run(cmd, input=f"{pw}\n{pw}\n", text=True, stdout=s.DEVNULL, check=True)
+
+
+def mode(u, p):
+    r = u["roles"]
+    if u.get("disabled"):
+        return "none"
+    if "Director" in r:
+        return "rw"
+    if p == "FINANCE":
+        return "rw" if "Accountant" in r else "none"
+    if p == "LIBRARY":
+        return "ro" if set(r) & {"Designer", "Viewer", "Project Manager"} else "none"
+    if p not in u["projects"]:
+        return "none"
+    return (
+        "rw"
+        if set(r) & {"Designer", "Project Manager"}
+        else "ro" if "Viewer" in r else "none"
+    )
+
+
+def gs(p):
+    return ["st_" + p.lower() + "_rw", "st_" + p.lower() + "_ro"]
+
+
+def render_smb_conf(projects):
+    text = (
+        "[global]\n"
+        " server role = standalone server\n"
+        " security = user\n"
+        " map to guest = never\n"
+        " server min protocol = SMB3_00\n"
+        " smb ports = 445\n"
+        " access based share enum = yes\n"
+        " load printers = no\n"
+        " disable spoolss = yes\n"
+    )
+    for p in projects:
+        rw, ro = gs(p)
+        text += (
+            f"\n[{p}]\n"
+            f" path = {B / p}\n"
+            f" valid users = @{rw} @{ro}\n"
+            f" read only = yes\n"
+            f" write list = @{rw}\n"
+            f" inherit acls = yes\n"
+            f" create mask = 0660\n"
+            f" force create mode = 0660\n"
+            f" directory mask = 2770\n"
+            f" force directory mode = 2770\n"
+            f" map archive = no\n"
+            f" guest ok = no\n"
+        )
+    return text
+
+
+def apply_project_acl(p):
+    rw, ro = gs(p)
+    d = str(B / p)
+    call("chown", "root:" + rw, d)
+    call("chmod", "2770", d)
+    call("setfacl", "-m", f"g:{ro}:rx", d)
+    call("setfacl", "-d", "-m", f"u::rwx,g::rwx,g:{ro}:rx,o::---", d)
+
+
 def save():
- t=D/'tmp';t.write_text(json.dumps(db,indent=2));t.chmod(0o600);t.replace(D/'state.json')
-def sync():
- for p in db['projects']:
-  for u,x in db['users'].items():
-   for g,m in zip(gs(p),['rw','ro']):
-    has=g in out('id','-nG',u).split(); want=mode(x,p)==m
-    if want and not has:call('usermod','-aG',g,u)
-    if has and not want:call('gpasswd','-d',u,g)
- text='[global]\n server role = standalone server\n security = user\n map to guest = never\n server min protocol = SMB3_00\n smb ports = 445\n access based share enum = yes\n load printers = no\n disable spoolss = yes\n'
- for p in db['projects']:
-  rw,ro=gs(p);text+=f'\n[{p}]\n path = {B/p}\n valid users = @{rw} @{ro}\n read only = yes\n write list = @{rw}\n inherit acls = yes\n inherit permissions = yes\n guest ok = no\n'
- with tempfile.NamedTemporaryFile(mode='w',dir=C.parent,delete=False) as f:f.write(text); name=f.name
- try:
-  call('testparm','-s',name)
-  if C.exists():(D/'smb.conf.previous').write_bytes(C.read_bytes())
-  os.chmod(name,0o644);os.replace(name,C)
- finally:
-  if os.path.exists(name):os.unlink(name)
- s.run(['smbcontrol','smbd','reload-config'],check=False)
- for p in db['projects']:s.run(['smbcontrol','smbd','close-share',p],check=False)
- defpersist()
+    t = D / "tmp"
+    t.write_text(json.dumps(db, indent=2) + "\n")
+    t.chmod(0o600)
+    t.replace(D / "state.json")
+
+
 def defpersist():
- if P.Path('/accounts').is_dir():
-  import shutil
-  for n in ['passwd','group','shadow','gshadow']:shutil.copy2('/etc/'+n,'/accounts/'+n)
+    if P.Path("/accounts").is_dir():
+        for n in ["passwd", "group", "shadow", "gshadow"]:
+            shutil.copy2("/etc/" + n, "/accounts/" + n)
+
+
+def sync():
+    P.Path("/run/samba").mkdir(parents=True, exist_ok=True)
+    for p in db["projects"]:
+        rw, ro = gs(p)
+        group(rw)
+        group(ro)
+        if local:
+            (B / p).mkdir(parents=True, exist_ok=True)
+        if (B / p).exists():
+            apply_project_acl(p)
+    for u, x in db["users"].items():
+        if not user_exists(u):
+            if local:
+                call("useradd", "-M", "-s", "/usr/sbin/nologin", u)
+            else:
+                continue
+        s.run(
+            ["smbpasswd", "-d" if x.get("disabled") else "-e", u],
+            stdout=s.DEVNULL,
+            stderr=s.DEVNULL,
+            check=False,
+        )
+        current_groups = set(out("id", "-nG", u).split())
+        for p in db["projects"]:
+            for g, m in zip(gs(p), ["rw", "ro"]):
+                has = g in current_groups
+                want = mode(x, p) == m
+                if want and not has:
+                    call("usermod", "-aG", g, u)
+                if has and not want:
+                    s.run(
+                        ["gpasswd", "-d", u, g],
+                        stdout=s.DEVNULL,
+                        check=True,
+                    )
+    text = render_smb_conf(db["projects"])
+    C.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=C.parent, delete=False) as f:
+        f.write(text)
+        name = f.name
+    try:
+        s.run(["testparm", "-s", name], stdout=s.DEVNULL, stderr=s.DEVNULL, check=True)
+        if C.exists():
+            (D / "smb.conf.previous").write_bytes(C.read_bytes())
+        os.chmod(name, 0o644)
+        os.replace(name, C)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+    if P.Path("/run/samba/smbd.pid").exists():
+        s.run(
+            ["smbcontrol", "smbd", "reload-config"],
+            stdout=s.DEVNULL,
+            stderr=s.DEVNULL,
+            check=False,
+        )
+        for p in db["projects"]:
+            s.run(
+                ["smbcontrol", "smbd", "close-share", p],
+                stdout=s.DEVNULL,
+                stderr=s.DEVNULL,
+                check=False,
+            )
+    defpersist()
+
+
+def resolve_project_input(raw):
+    val = raw.strip().upper()
+    if val == "0":
+        raise ValueError("Cancelled")
+    if val == "2":
+        return "FINANCE"
+    if val == "3":
+        return "LIBRARY"
+    if val == "1":
+        sub = (
+            input("Enter project number (e.g. 1 -> PRJ001) or ID (PRJ001; 0 cancel): ")
+            .strip()
+            .upper()
+        )
+        if sub == "0":
+            raise ValueError("Cancelled")
+        if sub.isdigit() and 1 <= int(sub) <= 99999999:
+            return f"PRJ{int(sub):03d}"
+        return sub
+    return val
+
+
+def valid_project_id(p):
+    return bool(re.fullmatch(r"PRJ[0-9]{3,8}|FINANCE|LIBRARY", p))
+
+
+def valid_username(u):
+    return bool(re.fullmatch(r"[a-z][a-z0-9_]{0,23}", u))
+
+
 def project():
- p=input('Project ID (PRJ001 / FINANCE / LIBRARY): ').upper()
- if not re.fullmatch(r'PRJ[0-9]{3,8}|FINANCE|LIBRARY',p) or (B/p).exists():raise ValueError('Invalid or existing project')
- rw,ro=gs(p);group(rw);group(ro)
- if local:(B/p).mkdir()
- else:call('zfs','create','-o','acltype=posixacl','-o','xattr=sa','storage/projects/'+p)
- d=str(B/p);call('chown','root:'+rw,d);call('chmod','2770',d);call('setfacl','-m',f'g:{ro}:rx',d);call('setfacl','-d','-m',f'u::rwx,g::rwx,g:{ro}:rx,o::---',d)
- db['projects'].append(p);save();sync()
+    print("1. Standard project (PRJ001..PRJ99999999)")
+    print("2. FINANCE")
+    print("3. LIBRARY")
+    raw = input("Select number or Project ID (PRJ001 / FINANCE / LIBRARY; 0 cancel): ")
+    p = resolve_project_input(raw)
+    if not valid_project_id(p) or p in db["projects"] or (B / p).exists():
+        raise ValueError("Invalid or existing project")
+    rw, ro = gs(p)
+    group(rw)
+    group(ro)
+    if local:
+        (B / p).mkdir(parents=True)
+    else:
+        call(
+            "zfs",
+            "create",
+            "-o",
+            "acltype=posixacl",
+            "-o",
+            "xattr=sa",
+            "storage/projects/" + p,
+        )
+    apply_project_acl(p)
+    db["projects"].append(p)
+    save()
+    sync()
+
+
 def user():
- u=input('Username: ');r=pick_many(roles)
- if not re.fullmatch(r'[a-z][a-z0-9_]{0,23}',u):raise ValueError('Invalid username')
- call('useradd','-M','-s','/usr/sbin/nologin',u)
- try:call('smbpasswd','-a',u)
- except Exception:call('userdel',u);raise
- db['users'][u]={'roles':r,'projects':[]};save();sync()
-def edit(k,items):
- u=pick(sorted(db['users']));values=pick_many(items);a=pick(['Add','Remove']);x=db['users'][u][k]
- for v in values:
-  if a=='Add' and v not in x:x.append(v)
-  if a=='Remove' and v in x:x.remove(v)
- save();sync()
+    u = input("Username (0 cancel): ").strip()
+    if u == "0":
+        raise ValueError("Cancelled")
+    if not valid_username(u):
+        raise ValueError("Invalid username")
+    if u in db["users"] or user_exists(u):
+        raise ValueError("User already exists")
+    r = pick_many(roles)
+    call("useradd", "-M", "-s", "/usr/sbin/nologin", u)
+    try:
+        set_smb_password(u, create=True)
+    except Exception:
+        s.run(["userdel", u], check=False)
+        raise
+    db["users"][u] = {"roles": r, "projects": []}
+    save()
+    sync()
+
+
+def edit(k, items):
+    u = pick(sorted(db["users"]))
+    values = pick_many(items)
+    a = pick(["Add", "Remove"])
+    x = db["users"][u][k]
+    for v in values:
+        if a == "Add" and v not in x:
+            x.append(v)
+        if a == "Remove" and v in x:
+            x.remove(v)
+    save()
+    sync()
+
+
 def disable(on):
- u=pick(sorted(db['users']));call('smbpasswd','-d' if on else '-e',u);db['users'][u]['disabled']=on;save();sync();print('Verify active sessions; revoke VPN separately.')
+    u = pick(sorted(db["users"]))
+    call("smbpasswd", "-d" if on else "-e", u)
+    db["users"][u]["disabled"] = on
+    save()
+    sync()
+    if on:
+        s.run(["pkill", "-u", u, "smbd"], check=False)
+    print("Verify active sessions; revoke VPN separately.")
+
+
 def zaction(snapshot):
- if local:raise ValueError('Requires real ZFS')
- p=pick(db['projects']);ds='storage/projects/'+p
- if snapshot:
-  import datetime;call('zfs','snapshot',ds+'@manual-'+datetime.datetime.now().strftime('%Y%m%d%H%M%S'))
- else:
-  q=input('Quota (500G, 1T, none): ')
-  if not re.fullmatch(r'[1-9][0-9]*[GMT]|none',q):raise ValueError('Invalid quota')
-  call('zfs','set','quota='+q,ds)
+    if local:
+        raise ValueError("Requires real ZFS")
+    p = pick(db["projects"])
+    ds = "storage/projects/" + p
+    if snapshot:
+        stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+        call("zfs", "snapshot", f"{ds}@manual-{stamp}")
+    else:
+        presets = ["100G", "500G", "1T", "2T", "none", "Custom"]
+        choice = pick(presets)
+        q = (
+            input("Quota (e.g. 500G, 1T, none): ").strip()
+            if choice == "Custom"
+            else choice
+        )
+        if not re.fullmatch(r"[1-9][0-9]*[GMT]|none", q):
+            raise ValueError("Invalid quota")
+        call("zfs", "set", "quota=" + q, ds)
+
+
+def list_roles():
+    for i, r in enumerate(roles, 1):
+        print(f"{i}. {r}")
+
+
+def list_permissions():
+    if not db["users"]:
+        print("No users configured.")
+        return
+    for u in sorted(db["users"]):
+        x = db["users"][u]
+        perms = {p: mode(x, p) for p in db["projects"]}
+        print(u, x, perms)
+
+
 def main():
- global db
- if os.geteuid():raise SystemExit('Root required')
- D.mkdir(mode=0o700,parents=True,exist_ok=True);lock=(D/'lock').open('w');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
- if local:B.mkdir(parents=True,exist_ok=True)
- elif out('zfs','get','-H','-o','value','mountpoint','storage/projects')!=str(B) or out('zfs','get','-H','-o','value','mounted','storage/projects')!='yes':raise SystemExit('Mount storage/projects first')
- db=json.loads((D/'state.json').read_text()) if (D/'state.json').exists() else {'users':{},'projects':[]}
- if '--init' in os.sys.argv:save();sync();return
- actions=[('List roles',lambda:print('\n'.join(roles))),('Create user',user),('Create project',project),('Assign/remove role',lambda:edit('roles',roles)),('Assign/remove project',lambda:edit('projects',db['projects'])),('List users and permissions',lambda:[print(u,x,{p:mode(x,p) for p in db['projects']}) for u,x in db['users'].items()]),('Reset password',lambda:call('smbpasswd',pick(sorted(db['users'])))),('Disable user',lambda:disable(True)),('Enable user',lambda:disable(False)),('Snapshot',lambda:zaction(True)),('Quota',lambda:zaction(False)),('Health',lambda:(call('df','-h',str(B)),call('smbstatus'))),('Reconcile',sync)]
- while True:
-  for i,(n,_) in enumerate(actions,1):print(i,n)
-  try:
-   n=int(input('Select (0 exit): '))
-   if n==0:return
-   if not 1<=n<=len(actions):continue
-   name,fn=actions[n-1];fn();(D/'audit.log').open('a').write(name+' OK\n')
-  except (ValueError,OSError,s.CalledProcessError) as e:print('ERROR',e)
-  except (EOFError,KeyboardInterrupt):return
-if __name__=='__main__':main()
+    global db
+    if os.geteuid():
+        raise SystemExit("Root required")
+    D.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = (D / "lock").open("w")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if local:
+        B.mkdir(parents=True, exist_ok=True)
+    elif (
+        out("zfs", "get", "-H", "-o", "value", "mountpoint", "storage/projects")
+        != str(B)
+        or out("zfs", "get", "-H", "-o", "value", "mounted", "storage/projects")
+        != "yes"
+    ):
+        raise SystemExit("Mount storage/projects first")
+    db = (
+        json.loads((D / "state.json").read_text())
+        if (D / "state.json").exists()
+        else {"users": {}, "projects": []}
+    )
+    if "--init" in sys.argv:
+        save()
+        sync()
+        return
+    actions = [
+        ("List roles", list_roles),
+        ("Create user", user),
+        ("Create project", project),
+        ("Assign/remove role", lambda: edit("roles", roles)),
+        ("Assign/remove project", lambda: edit("projects", db["projects"])),
+        ("List users and permissions", list_permissions),
+        ("Reset password", lambda: set_smb_password(pick(sorted(db["users"])))),
+        ("Disable user", lambda: disable(True)),
+        ("Enable user", lambda: disable(False)),
+        ("Snapshot", lambda: zaction(True)),
+        ("Quota", lambda: zaction(False)),
+        ("Health", lambda: (call("df", "-h", str(B)), call("smbstatus"))),
+        ("Reconcile", sync),
+    ]
+    while True:
+        for i, (n, _) in enumerate(actions, 1):
+            print(f"{i}. {n}")
+        print("0. Exit")
+        try:
+            n = int(input("Select (0 exit): ").strip())
+            if n == 0:
+                return
+            if not 1 <= n <= len(actions):
+                print("ERROR Invalid selection")
+                continue
+            name, fn = actions[n - 1]
+            fn()
+            with (D / "audit.log").open("a") as log:
+                log.write(name + " OK\n")
+        except (ValueError, OSError, s.CalledProcessError) as e:
+            print("ERROR", e)
+        except (EOFError, KeyboardInterrupt):
+            return
+
+
+if __name__ == "__main__":
+    main()

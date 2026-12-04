@@ -1,25 +1,107 @@
-import unittest, admin
-class Policy(unittest.TestCase):
- def test_roles(self):
-  for r,m in zip(admin.roles,['none','rw','rw','rw','ro','none','none']):
-   self.assertEqual(admin.mode({'roles':[r],'projects':['PRJ001']},'PRJ001'),m)
- def test_scope(self):
-  u={'roles':['Designer'],'projects':['PRJ001']}
-  self.assertEqual(admin.mode(u,'PRJ002'),'none')
-  self.assertEqual(admin.mode(u,'LIBRARY'),'ro')
-  u['disabled']=True
-  self.assertEqual(admin.mode(u,'PRJ001'),'none')
+import io
+import pathlib
+import sys
+import unittest
+from unittest import mock
 
- def test_multi_role(self):
-  u={'roles':['Designer','Viewer','Accountant'],'projects':['PRJ001']}
-  self.assertEqual(admin.mode(u,'PRJ001'),'rw')
-  self.assertEqual(admin.mode(u,'PRJ002'),'none')
-  self.assertEqual(admin.mode(u,'FINANCE'),'rw')
-  self.assertEqual(admin.mode(u,'LIBRARY'),'ro')
-  u['roles'].remove('Designer')
-  self.assertEqual(admin.mode(u,'PRJ001'),'ro')
-  u['roles'].append('Director')
-  self.assertEqual(admin.mode(u,'PRJ002'),'rw')
-  u['disabled']=True
-  for p in ['PRJ001','PRJ002','FINANCE','LIBRARY']:
-   self.assertEqual(admin.mode(u,p),'none')
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import admin
+
+
+class Policy(unittest.TestCase):
+    def test_full_rbac_matrix_all_roles(self):
+        expected = {
+            "System Admin": ("none", "none", "none", "none"),
+            "Director": ("rw", "rw", "rw", "rw"),
+            "Project Manager": ("rw", "none", "none", "ro"),
+            "Designer": ("rw", "none", "none", "ro"),
+            "Viewer": ("ro", "none", "none", "ro"),
+            "Accountant": ("none", "none", "rw", "none"),
+            "Backup Operator": ("none", "none", "none", "none"),
+        }
+        self.assertEqual(set(admin.roles), set(expected))
+        for role, (assigned, other, finance, library) in expected.items():
+            u = {"roles": [role], "projects": ["PRJ001"]}
+            self.assertEqual(admin.mode(u, "PRJ001"), assigned, role)
+            self.assertEqual(admin.mode(u, "PRJ002"), other, role)
+            self.assertEqual(admin.mode(u, "FINANCE"), finance, role)
+            self.assertEqual(admin.mode(u, "LIBRARY"), library, role)
+
+    def test_scope_and_disabled_override(self):
+        u = {"roles": ["Designer"], "projects": ["PRJ001", "PRJ002"]}
+        self.assertEqual(admin.mode(u, "PRJ001"), "rw")
+        self.assertEqual(admin.mode(u, "PRJ002"), "rw")
+        self.assertEqual(admin.mode(u, "PRJ003"), "none")
+        self.assertEqual(admin.mode(u, "LIBRARY"), "ro")
+        u["disabled"] = True
+        for p in ["PRJ001", "PRJ002", "PRJ003", "FINANCE", "LIBRARY"]:
+            self.assertEqual(admin.mode(u, p), "none")
+
+    def test_multi_role_aggregation_and_revocation(self):
+        u = {
+            "roles": ["Designer", "Viewer", "Accountant"],
+            "projects": ["PRJ001"],
+        }
+        self.assertEqual(admin.mode(u, "PRJ001"), "rw")
+        self.assertEqual(admin.mode(u, "PRJ002"), "none")
+        self.assertEqual(admin.mode(u, "FINANCE"), "rw")
+        self.assertEqual(admin.mode(u, "LIBRARY"), "ro")
+        u["roles"].remove("Designer")
+        self.assertEqual(admin.mode(u, "PRJ001"), "ro")
+        u["roles"].remove("Viewer")
+        self.assertEqual(admin.mode(u, "PRJ001"), "none")
+        self.assertEqual(admin.mode(u, "LIBRARY"), "none")
+        self.assertEqual(admin.mode(u, "FINANCE"), "rw")
+        u["roles"].append("Director")
+        for p in ["PRJ001", "PRJ002", "FINANCE", "LIBRARY"]:
+            self.assertEqual(admin.mode(u, p), "rw")
+        u["disabled"] = True
+        for p in ["PRJ001", "PRJ002", "FINANCE", "LIBRARY"]:
+            self.assertEqual(admin.mode(u, p), "none")
+
+    def test_validators_and_project_resolution(self):
+        for valid in ["PRJ001", "PRJ12345678", "FINANCE", "LIBRARY"]:
+            self.assertTrue(admin.valid_project_id(valid), valid)
+        for invalid in ["PRJ12", "PRJ123456789", "prj001", "HR", "../PRJ001"]:
+            self.assertFalse(admin.valid_project_id(invalid), invalid)
+        for valid_u in ["a", "designer01", "pm_user_2"]:
+            self.assertTrue(admin.valid_username(valid_u), valid_u)
+        for invalid_u in ["", "1user", "Admin", "bad-user", "a" * 25]:
+            self.assertFalse(admin.valid_username(invalid_u), invalid_u)
+        self.assertEqual(admin.resolve_project_input("2"), "FINANCE")
+        self.assertEqual(admin.resolve_project_input("3"), "LIBRARY")
+        self.assertEqual(admin.resolve_project_input("prj009"), "PRJ009")
+        with mock.patch("builtins.input", return_value="7"):
+            self.assertEqual(admin.resolve_project_input("1"), "PRJ007")
+        with self.assertRaises(ValueError):
+            admin.resolve_project_input("0")
+
+    def test_pick_and_pick_many_menus(self):
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            with mock.patch("builtins.input", return_value="2"):
+                self.assertEqual(admin.pick(["A", "B", "C"]), "B")
+            with mock.patch("builtins.input", return_value="0"):
+                with self.assertRaisesRegex(ValueError, "Cancelled"):
+                    admin.pick(["A", "B"])
+            with mock.patch("builtins.input", return_value="9"):
+                with self.assertRaisesRegex(ValueError, "Invalid selection"):
+                    admin.pick(["A", "B"])
+            with self.assertRaisesRegex(ValueError, "No items available"):
+                admin.pick([])
+            with mock.patch("builtins.input", return_value="3,1,3"):
+                self.assertEqual(admin.pick_many(["R1", "R2", "R3"]), ["R3", "R1"])
+
+    def test_render_smb_conf_collaborative_acl_masks(self):
+        conf = admin.render_smb_conf(["PRJ001", "FINANCE"])
+        self.assertIn("server min protocol = SMB3_00", conf)
+        self.assertIn("access based share enum = yes", conf)
+        self.assertIn("valid users = @st_prj001_rw @st_prj001_ro", conf)
+        self.assertIn("write list = @st_prj001_rw", conf)
+        self.assertIn("create mask = 0660", conf)
+        self.assertIn("force create mode = 0660", conf)
+        self.assertIn("directory mask = 2770", conf)
+        self.assertIn("force directory mode = 2770", conf)
+
+
+if __name__ == "__main__":
+    unittest.main()

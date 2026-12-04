@@ -1,7 +1,7 @@
 services:
   storage:
     build: .
-    ports: ['127.0.0.1:1445:445']
+    ports: [ '127.0.0.1:${LAB_SMB_PORT:-1445}:445' ]
     volumes:
       - data:/storage/projects
       - state:/var/lib/toolkit

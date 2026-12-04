@@ -30,7 +30,7 @@ jobs:
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
-          Get-ChildItem client-setup -Filter *.ps1 | ForEach-Object {
+          Get-ChildItem client-setup, tests -Filter *.ps1 | ForEach-Object {
             $formatted = Invoke-Formatter -ScriptDefinition (Get-Content $_.FullName -Raw)
             [IO.File]::WriteAllText($_.FullName, $formatted.TrimEnd() + "`n")
           }
@@ -42,12 +42,7 @@ jobs:
       - name: Verify PowerShell syntax
         shell: pwsh
         run: |
-          Get-ChildItem client-setup -Filter *.ps1 | ForEach-Object {
-            $tokens = $null
-            $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
-            if ($errors.Count) { throw ($errors | Out-String) }
-          }
+          & ./tests/test_windows_client.ps1
       - name: Commit formatting
         run: |
           git diff --check

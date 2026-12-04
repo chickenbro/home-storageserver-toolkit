@@ -58,7 +58,7 @@ Mountpoints /storage/projects and /archive. ZFS ashift=12, lz4, POSIX ACL, xattr
 
 Multiple roles and project assignments can be selected by comma-separated numbers. Effective access is the maximum of all role grants (RW > RO > NONE); disabled accounts override every grant. Project assignments are account-wide, not per-role. System Admin and Backup Operator labels do not grant OS privileges. Removing a role recalculates access from remaining roles. Revoke VPN separately and verify active sessions.
 
-Per-project Linux groups st_PROJECT_rw/ro (lowercase), inherited ACL, Samba valid users and write list. State /var/lib/toolkit/state.json. Disable SMB and revoke VPN separately; check existing sessions.
+Per-project Linux groups st_PROJECT_rw/ro (lowercase), setgid `2770` + inherited POSIX ACL (`u::rwx,g::rwx,g:st_PROJECT_ro:rx,o::---`), Samba `valid users`, `write list`, and collaborative masks (`create mask = 0660`, `force create mode = 0660`, `directory mask = 2770`, `force directory mode = 2770`, `map archive = no`) so all `RW` roles on a shared project can modify/overwrite and delete files created by peers without degrading the POSIX ACL mask. State `/var/lib/toolkit/state.json`. Disable SMB and revoke VPN separately; active user `smbd` workers and shares are closed on disable.
 
 ## Backup flow
 ```mermaid
@@ -79,16 +79,18 @@ Sanoid retention hourly 24, daily 14, monthly 3. Restic retention manual. Restor
 ## Implementation mapping
 | Component | Source |
 |---|---|
-| Installer | install.sh |
+| Setup & operations menus | setup.sh, operation.sh (install.sh legacy wrapper) |
 | Disk wizard | scripts/storage.py |
 | Firewall | scripts/firewall.sh |
-| Samba / RBAC | admin.py |
+| Samba / RBAC | admin.py, entrypoint.sh |
 | VPN | scripts/wireguard.sh |
 | DDNS | duckdns/ |
 | Snapshots | scripts/snapshot.sh |
 | Backup | scripts/backup.sh, scripts/backup-run.sh |
-| Restore / import | scripts/restore.sh, scripts/recovery.sh |
+| Restore / import / archive | scripts/restore.sh, scripts/recovery.sh, scripts/archive.sh |
 | Monitoring / UPS | scripts/monitor.sh, scripts/verify.sh, scripts/ups.sh |
+| Docker Lab & QA | docker-lab/lab.sh, docker-lab/backup.sh, docker-lab/test.sh, docker-lab/test-backup.sh |
+| Windows client | client-setup/install.ps1, client-setup/connect-storage.ps1, client-setup/lab-client.ps1, client-setup/disconnect-storage.ps1 |
 
 ## Validation
 Use ACCEPTANCE.md for external VPN, deny tests, reboot, restore, UPS and CAD workload. Monitoring is local journal only. Archive is single disk. No production integration results yet.

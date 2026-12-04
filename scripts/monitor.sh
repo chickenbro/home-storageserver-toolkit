@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-install -m 755 scripts/verify.sh /usr/local/sbin/storage-verify
+install -m 755 "$(dirname "$0")/verify.sh" /usr/local/sbin/storage-verify
 cat >/etc/systemd/system/storage-health.service <<'UNIT'
 [Service]
 Type=oneshot

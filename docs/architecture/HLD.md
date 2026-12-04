@@ -1,6 +1,6 @@
 # High-Level Design — Home Storage Server Toolkit
 
-Version 1.0.0 | Proposed baseline — chưa nghiệm thu production.
+Version 1.1.0 | Docker Lab RBAC & local Restic validated; physical Ubuntu/ZFS/VPN/UPS pending host acceptance.
 
 ## Architecture
 ```mermaid
@@ -48,3 +48,7 @@ No public SMB or management ports. Router forwards UDP 51820 only. LAN and VPN S
 
 ## Remote working model
 Each employee runs CAD/3D locally on their own Windows workstation. Open/save project files via SMB over WireGuard, not remote desktop. Only the storage VPN IP is routed through the tunnel; web traffic stays on the employee's internet connection. Office employees use the LAN directly. The server performs file storage, access control and backup, not rendering.
+
+## Validation boundary (Docker Lab vs Ubuntu Hardware/VM)
+- **Validated in Docker Lab (`docker-lab/`):** Real Samba SMB3 daemon, POSIX ACL & group enforcement (`2770` + `0660/2770` collaborative masks), full 7-role RBAC matrix, multi-role/multi-project aggregation and revocation, disabled user lockout, container restart/recreation persistence, and Restic local/Google Drive (`storage-backup-lab`) encrypted backup & staging restore.
+- **Requires Ubuntu 24.04 VM or physical server (`setup.sh` / `operation.sh`):** ZFS pool/dataset creation (`ashift=12`, `lz4`, `xattr=sa`), Sanoid ZFS snapshots and private-namespace Restic backup (`backup-run.sh`), `nftables` `storage_guard` input/forward isolation, WireGuard `wg0` tunnel, DuckDNS systemd timer, Cockpit, and NUT USB HID UPS shutdown.

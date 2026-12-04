@@ -5,15 +5,27 @@ Version 1.0.0 | Implementation mapping, pending host validation.
 ## Network
 ```mermaid
 flowchart LR
- C[Remote Windows] -->|DNS lookup| D[DuckDNS]
- C -->|UDP 51820| R[Router NAT]
- R -->|UDP 51820| F[nftables input]
+ subgraph HOME[Remote employee homes]
+ C1[PC 1 - CAD - WG 10.10.10.2]
+ C2[PC 2 - CAD - WG 10.10.10.3]
+ CN[PC N - CAD - unique WG IP]
+ end
+ C1 & C2 & CN -.->|DNS lookup| D[DuckDNS]
+ C1 & C2 & CN -->|Encrypted SMB in UDP 51820| I[Internet]
+ C1 & C2 & CN -.->|Direct web traffic| WEB[Internet services]
+ subgraph OFFICE[Office network]
+ R[Router NAT] -->|UDP 51820| F[nftables input]
+ L[Office CAD PCs] -->|LAN TCP 445| F
+ A[Admin PC] -->|TCP 22 / 9090| F
+ subgraph HOST[Ubuntu server]
  F --> W[wg0 10.10.10.1/24]
- W -->|TCP 445| S[Samba]
- L[Trusted LAN CIDR] -->|TCP 445| F
+ W -->|Inner TCP 445| S[Samba]
  F --> S
- A[Admin CIDR] -->|TCP 22 / 9090| F
- F --> K[SSH / Cockpit]
+ F --> K[SSH and Cockpit]
+ S --> Z[Project ACL and ZFS]
+ end
+ end
+ I --> R
 ```
 LAN and admin CIDRs are entered at installation, not hardcoded. VPN peers use unique 10.10.10.2–254 addresses; client AllowedIPs 10.10.10.1/32, keepalive 25s. No IP forwarding required for host-only SMB. DNS changes may require client reconnect.
 
@@ -76,3 +88,23 @@ Sanoid retention hourly 24, daily 14, monthly 3. Restic retention manual. Restor
 
 ## Validation
 Use ACCEPTANCE.md for external VPN, deny tests, reboot, restore, UPS and CAD workload. Monitoring is local journal only. Archive is single disk. No production integration results yet.
+
+## Remote file access sequence
+```mermaid
+sequenceDiagram
+ participant C as Windows CAD workstation
+ participant D as DuckDNS
+ participant V as Office WireGuard endpoint
+ participant S as Samba
+ participant Z as ZFS project dataset
+ C->>D: Resolve VPN endpoint
+ C->>V: WireGuard handshake UDP 51820
+ C->>S: SMB session over tunnel, individual credentials
+ S->>Z: Authorize share and filesystem ACL
+ C->>S: Open/read/write/lock file
+ S->>Z: Read/write data
+ Z-->>S: Result
+ S-->>C: SMB response
+ Note over C: CAD processing and rendering stay local
+```
+Example Windows mapping: `net use Z: \\10.10.10.1\PRJ001 /user:designer01 *` (password prompt). Addresses .2 and .3 are examples only; assign unique peers. Test from a mobile hotspot, including normal internet routing and actual CAD save/locking behavior.

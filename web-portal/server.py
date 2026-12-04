@@ -73,6 +73,21 @@ def page(message=""):
     setup='<p>Initial disk selection, firewall, Google OAuth and UPS configuration remain in setup.sh on the trusted console.</p>'
     vpn='<p>VPN provisioning requires a real Ubuntu host.</p>'
     if not LAB:
+        setup='<p>Run steps in order on a dedicated server. Wait for each job to complete.</p>'+form("packages","","1. Install packages")
+        try:
+            spec=importlib.util.spec_from_file_location("disk_tool",opslib.ROOT/"scripts/storage.py")
+            disk=importlib.util.module_from_spec(spec);spec.loader.exec_module(disk)
+            options=[]
+            for d in disk.inventory():
+                if disk.eligible(d) and disk.ids(d):
+                    options.append('<option value="'+esc(d["serial"])+'">'+esc(str(d["model"])+" | "+str(d["size"])+" bytes | "+d["serial"])+'</option>')
+            setup+=form("disk-create",select("kind",["mirror","raidz1","archive"])+'<select name="disk" multiple required>'+''.join(options)+'</select><input name="confirm" placeholder="ERASE-storage or ERASE-archive" required>',"2. Create pool")
+        except Exception:
+            setup+='<p>Disk selection unavailable; install packages first.</p>'
+        setup+=form("firewall",'<input name="lan" placeholder="LAN CIDR" required><input name="admin" placeholder="Admin CIDR" required><input name="confirm" placeholder="Type APPLY" required>',"3. Firewall")
+        setup+=form("samba","","4. Samba")+form("duckdns",'<input name="domain" placeholder="DuckDNS subdomain" required><input name="token" type="password" placeholder="Token" required>',"5. DuckDNS")+form("vpn-init","","6. WireGuard")+form("snapshot-setup","","7. Snapshots")
+        setup+=form("drive-setup",'<input name="remote" placeholder="Existing rclone remote" required><input name="confirm" placeholder="Type INIT" required>',"8. Configure backup")
+        setup+=form("cockpit","","9. Cockpit")+form("monitor-setup","","10. Monitoring")+form("desktop","","11. Desktop")+form("ups",'<input name="confirm" placeholder="Type USB" required><input name="shutdown" placeholder="ENABLE or skip">',"12. UPS")
         setup+=form("inventory","","Disk inventory")+form("verify","","Verify configuration")
         vpn=form("vpn-status","","Peer status")+form("vpn-add",'<input name="peer" placeholder="Client name" required><input name="octet" type="number" min="2" max="254" required><input name="hostname" placeholder="name.duckdns.org" required>',"Add peer")+form("vpn-revoke",'<input name="peer" placeholder="Client name" required><input name="confirm" placeholder="Type REVOKE" required>',"Revoke peer")
         ops+=form("archive",'<input name="project" placeholder="PRJ001" required><input name="confirm" placeholder="Type COPY (project offline)" required>',"Copy to archive")

@@ -70,6 +70,39 @@ def run_job(action, f):
         remote="labdrive:" if LAB else env["RESTIC_REPOSITORY"].split(":")[1]+":"
         return command(["rclone","about",remote],env)
     if LAB: raise ValueError("Production only")
+    if action=="packages":
+        return command(["bash",str(ROOT/"scripts/packages.sh")])
+    if action=="firewall":
+        import ipaddress
+        lan=str(ipaddress.IPv4Network(one("lan")))
+        admin=str(ipaddress.IPv4Network(one("admin")))
+        if one("confirm")!="APPLY" or lan=="0.0.0.0/0" or admin=="0.0.0.0/0": raise ValueError("Invalid network or confirmation")
+        return command(["bash",str(ROOT/"scripts/firewall.sh")],data=f"{lan}\n{admin}\nAPPLY\n")
+    if action=="samba":
+        command(["mountpoint","-q","/storage/projects"])
+        command(["nft","list","table","inet","storage_guard"])
+        command(["storage-admin","--init"])
+        return command(["systemctl","enable","--now","smbd"])
+    if action=="duckdns":
+        domain,token=one("domain"),one("token")
+        if not re.fullmatch(r"[a-z0-9-]+",domain) or not re.fullmatch(r"[a-zA-Z0-9-]+",token): raise ValueError("Invalid credentials")
+        command(["bash",str(ROOT/"duckdns/install.sh")],data=f"{domain}\n{token}\n")
+        return "DuckDNS configured; existing credentials are preserved."
+    if action=="vpn-init": return command(["bash",str(ROOT/"scripts/wireguard.sh")],data="exit\n")
+    if action=="snapshot-setup": return command(["bash",str(ROOT/"scripts/snapshot.sh")])
+    if action=="monitor-setup": return command(["bash",str(ROOT/"scripts/monitor.sh")])
+    if action=="cockpit": return command(["systemctl","enable","--now","cockpit.socket"])
+    if action=="desktop": return command(["apt-get","install","-y","xfce4","lightdm"])
+    if action=="ups":
+        if one("confirm")!="USB": raise ValueError("USB confirmation required")
+        return command(["bash",str(ROOT/"scripts/ups.sh")],data="USB\n"+("ENABLE" if one("shutdown")=="ENABLE" else "skip")+"\n")
+    if action=="drive-setup":
+        if one("confirm")!="INIT": raise ValueError("Confirmation required")
+        remote=one("remote")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+",remote): raise ValueError("Invalid remote")
+        remotes=command(["rclone","listremotes"]).splitlines()
+        if remote+":" not in remotes: raise ValueError("Connect Google Drive first")
+        return command(["bash",str(ROOT/"scripts/backup.sh")],data=f"2\n{remotes.index(remote+':')+1}\nINIT\n")
     if action=="vpn-add":
         name,octet,host=one("peer"),one("octet"),one("hostname")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}",name) or not octet.isdecimal() or not 2<=int(octet)<=254 or not re.fullmatch(r"[a-z0-9-]+\.duckdns\.org",host): raise ValueError("Invalid peer")
@@ -87,7 +120,7 @@ def run_job(action, f):
     if action=="vpn-status": return command(["wg","show","wg0","peers"])+command(["wg","show","wg0","latest-handshakes"])
     raise ValueError("Unsupported operation")
 
-ACTIONS={"lab-init","snapshots","check","restore","lab-backup","drive-check","vpn-add","vpn-revoke","archive","verify","inventory","vpn-status"}
+ACTIONS={"packages","firewall","samba","duckdns","vpn-init","snapshot-setup","monitor-setup","cockpit","desktop","ups","drive-setup","lab-init","snapshots","check","restore","lab-backup","drive-check","vpn-add","vpn-revoke","archive","verify","inventory","vpn-status"}
 
 def submit(action, fields):
     with LOCK:
@@ -101,7 +134,7 @@ def submit(action, fields):
             output=run_job(action,fields)
             status="Completed"
         except Exception as exc:
-            output=str(exc)
+            output="Operation failed; inspect local service logs." if action=="duckdns" else str(exc)
             status="Failed"
         with LOCK: JOBS[jid].update(status=status,output=output)
     threading.Thread(target=worker,daemon=True).start()

@@ -20,8 +20,7 @@ table inet storage_guard {
  }
  chain input {
  type filter hook input priority 0; policy drop;
- iifname "wg0" ip saddr @admin_vpn tcp dport {22,445,8080,9090} counter accept
- iifname "wg0" ip saddr @admin_vpn ip protocol icmp accept
+ iifname "wg0" ip saddr @admin_vpn counter accept
  iifname "wg0" ip daddr 10.10.10.1 ip saddr 10.10.10.0/24 tcp dport 445 counter accept
  iifname "wg0" counter drop
  iifname "lo" accept
@@ -35,6 +34,7 @@ table inet storage_guard {
  }
  chain forward {
  type filter hook forward priority -10; policy accept;
+ tcp flags syn / syn,rst tcp option maxseg size set rt mtu
  ct state established,related accept
  iifname "wg0" ip saddr @admin_vpn ip daddr $lan counter accept
  iifname "wg0" counter drop

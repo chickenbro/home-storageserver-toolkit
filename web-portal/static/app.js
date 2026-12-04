@@ -84,7 +84,7 @@
 
   function copyText(str) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(str).catch(() => {});
+      navigator.clipboard.writeText(str).catch(() => { });
       return;
     }
     const ta = document.createElement("textarea");
@@ -95,7 +95,7 @@
     ta.select();
     try {
       document.execCommand("copy");
-    } catch (_) {}
+    } catch (_) { }
     ta.remove();
   }
 
@@ -309,6 +309,7 @@
       .map((p, idx) => {
         const pct = totalBytes > 0 ? ((p.total_bytes / totalBytes) * 100).toFixed(1) : "0.0";
         const color = CHART_COLORS[idx % CHART_COLORS.length];
+        const desc = p.id === "FINANCE" ? "Finance" : p.id === "LIBRARY" ? "Library" : "Project";
         const desc =
           p.description ||
           (p.id === "FINANCE" ? "Finance" : p.id === "LIBRARY" ? "Library" : "Project");
@@ -316,6 +317,7 @@
           <div class="proj-break-row" data-browse-share="${escHtml(p.id)}" title="Click to browse files in ${escHtml(p.id)}">
             <div class="legend-left">
               <span class="swatch" style="background:${color}"></span>
+              <span style="font-weight:550;color:#f1f5f9">${escHtml(p.id)} - ${desc}</span>
               <span style="font-weight:550;color:#f1f5f9">${escHtml(p.id)} - ${escHtml(desc)}</span>
             </div>
             <div style="color:var(--text-secondary)">${fmtBytes(p.total_bytes)} (${pct}%)</div>
@@ -363,16 +365,16 @@
       S.jobs.length === 0
         ? '<div style="padding:12px 10px;color:var(--text-muted);font-size:12.5px">No background job alerts in this session.</div>'
         : S.jobs
-            .slice(0, 6)
-            .map(
-              (j) => `
+          .slice(0, 6)
+          .map(
+            (j) => `
               <button type="button" class="popover-item" data-nav="logs" style="justify-content:space-between">
                 <span>${escHtml(j.label || j.action)}</span>
                 <span class="badge ${j.status === "Completed" ? "badge-active" : j.status === "Failed" ? "badge-disabled" : "badge-warn"}">${escHtml(j.status)}</span>
               </button>
             `
-            )
-            .join("");
+          )
+          .join("");
   }
 
   /* Render Dashboard (Matching Reference Image) */
@@ -395,10 +397,10 @@
           svc.tone === "ok"
             ? ""
             : svc.tone === "info"
-            ? " muted"
-            : svc.tone === "warn"
-            ? " warn"
-            : " off";
+              ? " muted"
+              : svc.tone === "warn"
+                ? " warn"
+                : " off";
         return `
           <div class="svc-row">
             <span class="svc-name">
@@ -416,8 +418,8 @@
       activities.length === 0
         ? '<div class="empty-state" style="padding:18px">No recent administrative events yet.</div>'
         : activities
-            .map(
-              (a) => `
+          .map(
+            (a) => `
               <div class="activity-row">
                 <div class="activity-left">
                   <span class="act-icon ${a.tone}">${a.icon}</span>
@@ -426,8 +428,8 @@
                 <span class="activity-time">${escHtml(a.time)}</span>
               </div>
             `
-            )
-            .join("");
+          )
+          .join("");
 
     $("#dashboard-root").innerHTML = `
       <!-- Row 1: 5 KPI Summary Cards -->
@@ -654,10 +656,9 @@
           `;
         })
         .join("") ||
-      `<tr><td colspan="5"><div class="empty-state">${
-        S.users.length === 0
-          ? "No SMB users exist yet. Click '+ Create User' to create your first account."
-          : "No users match your filter."
+      `<tr><td colspan="5"><div class="empty-state">${S.users.length === 0
+        ? "No SMB users exist yet. Click '+ Create User' to create your first account."
+        : "No users match your filter."
       }</div></td></tr>`;
 
     $$("[data-user-filter]").forEach((b) =>
@@ -691,9 +692,18 @@
 
   /* Storage & Shares View */
   function renderShares() {
+    const existing = new Set(S.projects.map((p) => p.id));
+    $("#quick-prj-btn").textContent = "+ Create " + S.next_prj;
+    $("#quick-prj-btn").dataset.quickProject = S.next_prj;
+    $("#quick-finance-btn").disabled = existing.has("FINANCE");
+    $("#quick-finance-btn").textContent = existing.has("FINANCE") ? "✓ FINANCE Ready" : "+ Create FINANCE";
+    $("#quick-library-btn").disabled = existing.has("LIBRARY");
+    $("#quick-library-btn").textContent = existing.has("LIBRARY") ? "✓ LIBRARY Ready" : "+ Create LIBRARY";
+
     if (!S.projects.length) {
       $("#projects-grid").innerHTML =
-        '<div class="card"><div class="empty-state">No SMB project shares created yet. Click <strong>+ Create Project</strong> above to create your first share.</div></div>';
+        '<div class="card"><div class="empty-state">No SMB shares created yet. Click <strong>+ Create PRJ001</strong>, <strong>FINANCE</strong>, or <strong>LIBRARY</strong> above.</div></div>';
+      '<div class="card"><div class="empty-state">No SMB project shares created yet. Click <strong>+ Create Project</strong> above to create your first share.</div></div>';
       return;
     }
 
@@ -712,14 +722,17 @@
     const smbPrefix = S.lab ? "\\\\127.0.0.1\\" : "\\\\10.10.10.1\\";
     $("#projects-grid").innerHTML =
       '<div class="share-grid">' +
-      visibleProjects
-        .map((p) => {
-          const unc = smbPrefix + p.id;
-          return `
+      S.projects
+    visibleProjects
+      .map((p) => {
+        const unc = smbPrefix + p.id;
+        return `
             <div class="share-card">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+                <div>
                 <div style="min-width:0">
                   <div class="mono" style="font-size:17px;font-weight:700;color:#ffffff">${escHtml(p.id)}</div>
+                  <div style="font-size:12px;color:var(--text-secondary)">${escHtml(p.kind)}</div>
                   <div style="font-size:13px;font-weight:550;color:#cbd5e1;margin-top:2px">${escHtml(p.description || p.kind)}</div>
                   ${p.description ? `<div style="font-size:11.5px;color:var(--text-muted)">${escHtml(p.kind)}</div>` : ""}
                 </div>
@@ -730,17 +743,16 @@
                 <button type="button" class="btn btn-ghost btn-sm" data-copy="${escHtml(unc)}">Copy UNC</button>
               </div>
               <div style="font-size:12.5px;display:flex;flex-direction:column;gap:5px">
-                <div><strong>RW (${p.rw_users.length}):</strong> ${
-                  p.rw_users.length
-                    ? p.rw_users.map((u) => `<span class="badge badge-rw mono">${escHtml(u)}</span>`).join(" ")
-                    : '<span style="color:var(--text-muted)">None</span>'
-                }</div>
-                <div><strong>RO (${p.ro_users.length}):</strong> ${
-                  p.ro_users.length
-                    ? p.ro_users.map((u) => `<span class="badge badge-ro mono">${escHtml(u)}</span>`).join(" ")
-                    : '<span style="color:var(--text-muted)">None</span>'
-                }</div>
+                <div><strong>RW (${p.rw_users.length}):</strong> ${p.rw_users.length
+            ? p.rw_users.map((u) => `<span class="badge badge-rw mono">${escHtml(u)}</span>`).join(" ")
+            : '<span style="color:var(--text-muted)">None</span>'
+          }</div>
+                <div><strong>RO (${p.ro_users.length}):</strong> ${p.ro_users.length
+            ? p.ro_users.map((u) => `<span class="badge badge-ro mono">${escHtml(u)}</span>`).join(" ")
+            : '<span style="color:var(--text-muted)">None</span>'
+          }</div>
               </div>
+              <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px">
               <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
                 <button type="button" class="btn btn-secondary btn-sm" data-edit-share="${escHtml(p.id)}">Edit</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-browse-share="${escHtml(p.id)}">Browse Files &amp; ACL</button>
@@ -748,8 +760,8 @@
               </div>
             </div>
           `;
-        })
-        .join("") +
+      })
+      .join("") +
       "</div>";
   }
 
@@ -778,22 +790,21 @@
         </div>
         <div class="step-list">
           ${steps
-            .map(
-              ([title, act, desc]) => `
+        .map(
+          ([title, act, desc]) => `
               <div class="step-card">
                 <div style="display:flex;justify-content:space-between;align-items:center">
                   <strong style="color:#ffffff">${escHtml(title)}</strong>
-                  ${
-                    !S.lab && act
-                      ? `<button type="button" class="btn btn-secondary btn-sm" data-quick-action="${act}">Run</button>`
-                      : `<span class="badge badge-none">${S.lab ? "Ubuntu Host" : "Configure Below"}</span>`
-                  }
+                  ${!S.lab && act
+              ? `<button type="button" class="btn btn-secondary btn-sm" data-quick-action="${act}">Run</button>`
+              : `<span class="badge badge-none">${S.lab ? "Ubuntu Host" : "Configure Below"}</span>`
+            }
                 </div>
                 <div style="font-size:12.5px;color:var(--text-secondary)">${escHtml(desc)}</div>
               </div>
             `
-            )
-            .join("")}
+        )
+        .join("")}
         </div>
       </div>
     `;
@@ -866,17 +877,16 @@
       vpn.peers.length === 0
         ? '<tr><td colspan="7"><div class="empty-state">No WireGuard peers provisioned yet. Use the form above to add a client peer.</div></td></tr>'
         : vpn.peers
-            .map(
-              (p) => `
+          .map(
+            (p) => `
               <tr>
                 <td>
                   <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
                     <span class="mono" style="font-weight:650;color:#ffffff">${escHtml(p.name)}</span>
-                    ${
-                      p.scope === "lan"
-                        ? '<span class="badge badge-warn">Admin LAN</span>'
-                        : '<span class="badge badge-info">Storage Only</span>'
-                    }
+                    ${p.scope === "lan"
+                ? '<span class="badge badge-warn">Admin LAN</span>'
+                : '<span class="badge badge-info">Storage Only</span>'
+              }
                     ${p.active_in_lab ? '<span class="badge badge-info">vpn-client</span>' : ""}
                   </div>
                 </td>
@@ -893,34 +903,31 @@
                 </td>
                 <td>
                   <div class="row-actions">
-                    ${
-                      !S.lab && p.has_conf
-                        ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-scope-peer="${escHtml(p.name)}" data-vpn-next-scope="${p.scope === "lan" ? "storage" : "lan"}">${p.scope === "lan" ? "Set Storage-Only" : "Grant LAN Access"}</button>`
-                        : ""
-                    }
-                    ${
-                      S.lab && p.has_conf && !p.active_in_lab
-                        ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-switch="${escHtml(p.name)}">Connect Lab Client</button>`
-                        : ""
-                    }
-                    ${
-                      p.has_conf
-                        ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-conf="${escHtml(p.name)}">📱 QR / View</button>
+                    ${!S.lab && p.has_conf
+                ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-scope-peer="${escHtml(p.name)}" data-vpn-next-scope="${p.scope === "lan" ? "storage" : "lan"}">${p.scope === "lan" ? "Set Storage-Only" : "Grant LAN Access"}</button>`
+                : ""
+              }
+                    ${S.lab && p.has_conf && !p.active_in_lab
+                ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-switch="${escHtml(p.name)}">Connect Lab Client</button>`
+                : ""
+              }
+                    ${p.has_conf
+                ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-conf="${escHtml(p.name)}">📱 QR / View</button>
                            <a class="btn btn-secondary btn-sm" style="text-decoration:none" href="/api/vpn-config?peer=${encodeURIComponent(p.name)}&download=1" download="${escHtml(p.name)}.conf">⬇ .conf</a>
                            ${
                              S.users.some((u) => u.username === p.name && !u.disabled)
                                ? `<a class="btn btn-sm" style="text-decoration:none" href="/api/client-kit?user=${encodeURIComponent(p.name)}&peer=${encodeURIComponent(p.name)}" download="${escHtml(p.name)}-storage-kit.zip" title="Download VPN + 1-Click Windows/macOS Mount ZIP">📦 Kit (.zip)</a>`
                                : ""
                            }`
-                        : ""
-                    }
+                : ""
+              }
                     <button type="button" class="btn btn-danger btn-sm" data-vpn-revoke="${escHtml(p.name)}">Revoke</button>
                   </div>
                 </td>
               </tr>
             `
-            )
-            .join("");
+          )
+          .join("");
 
     $("#vpn-root").innerHTML = `
       <div class="dash-kpi-row" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:16px">
@@ -958,11 +965,10 @@
         <div class="card-title-row">
           <h2 class="card-title">Add WireGuard Client Peer</h2>
           <div class="toolbar-group">
-            ${
-              !vpn.interface_up && S.lab
-                ? '<button type="button" class="btn btn-secondary btn-sm" data-quick-action="vpn-up">Start wg0</button>'
-                : ""
-            }
+            ${!vpn.interface_up && S.lab
+        ? '<button type="button" class="btn btn-secondary btn-sm" data-quick-action="vpn-up">Start wg0</button>'
+        : ""
+      }
             <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-vpn">↻ Refresh Handshakes</button>
           </div>
         </div>
@@ -970,14 +976,13 @@
           <input name="peer" placeholder="Peer name (e.g. laptop-thang)" required>
           <input name="octet" type="number" min="2" max="254" value="${vpn.next_octet || 3}" style="width:120px" title="10.10.10.X/32" required>
           <input name="hostname" value="${escHtml(vpn.default_endpoint || "")}" placeholder="${S.lab ? "Endpoint (e.g. 127.0.0.1)" : "office.duckdns.org"}" required>
-          ${
-            !S.lab
-              ? `<select name="scope" title="VPN Access Mode">
+          ${!S.lab
+        ? `<select name="scope" title="VPN Access Mode">
                    <option value="storage">Storage Only (10.10.10.1:445 — Employee)</option>
                    <option value="lan">Admin Full LAN + Portal (192.168.1.0/24)</option>
                  </select>`
-              : ""
-          }
+        : ""
+      }
           <button type="submit" class="btn">+ Add Peer</button>
         </form>
       </div>
@@ -985,11 +990,10 @@
       <div class="card">
         <div class="card-title-row">
           <h2 class="card-title">Configured Peers &amp; Live Handshake Telemetry</h2>
-          ${
-            vpn.public_key
-              ? `<span class="mono" style="font-size:12px;color:var(--text-secondary)">Server PubKey: ${escHtml(vpn.public_key)}</span>`
-              : ""
-          }
+          ${vpn.public_key
+        ? `<span class="mono" style="font-size:12px;color:var(--text-secondary)">Server PubKey: ${escHtml(vpn.public_key)}</span>`
+        : ""
+      }
         </div>
         <div class="table-wrap">
           <table>
@@ -1040,19 +1044,18 @@
 
     const snapTableHtml =
       snaps.length === 0
-        ? `<div class="empty-state">${
-            isReady
-              ? "No snapshots recorded yet. Click 'Run Backup Now' or 'Refresh Snapshots'."
-              : "Initialize the repository first, then run your first encrypted backup."
-          }</div>`
+        ? `<div class="empty-state">${isReady
+          ? "No snapshots recorded yet. Click 'Run Backup Now' or 'Refresh Snapshots'."
+          : "Initialize the repository first, then run your first encrypted backup."
+        }</div>`
         : `
           <div class="table-wrap">
             <table>
               <thead><tr><th>Snapshot ID</th><th>Created</th><th>Host</th><th>Paths</th><th style="text-align:right">Action</th></tr></thead>
               <tbody>
                 ${snaps
-                  .map(
-                    (s) => `
+          .map(
+            (s) => `
                   <tr>
                     <td><span class="badge badge-proj">${escHtml(s.short_id)}</span></td>
                     <td>${escHtml(s.time)}</td>
@@ -1061,8 +1064,8 @@
                     <td style="text-align:right"><button type="button" class="btn btn-secondary btn-sm" data-restore-snap="${escHtml(s.short_id)}">Restore to Staging…</button></td>
                   </tr>
                 `
-                  )
-                  .join("")}
+          )
+          .join("")}
               </tbody>
             </table>
           </div>
@@ -1072,38 +1075,35 @@
       <div class="card" style="margin-bottom:16px">
         <div class="card-title-row">
           <h2 class="card-title">Repository Controls</h2>
-          <span class="badge ${isReady ? "badge-active" : "badge-warn"}">${
-            S.lab
-              ? backupTarget === "local"
-                ? st.local_initialized
-                  ? "Initialized (/lab-backup/repository)"
-                  : "Uninitialized (/lab-backup/repository)"
-                : st.drive_oauth_ready
-                ? "Google Drive Ready (storage-backup-lab)"
-                : "Enroll OAuth in Lab Menu 9"
-              : st.production_configured
-              ? "Configured"
-              : "Unconfigured"
-          }</span>
+          <span class="badge ${isReady ? "badge-active" : "badge-warn"}">${S.lab
+        ? backupTarget === "local"
+          ? st.local_initialized
+            ? "Initialized (/lab-backup/repository)"
+            : "Uninitialized (/lab-backup/repository)"
+          : st.drive_oauth_ready
+            ? "Google Drive Ready (storage-backup-lab)"
+            : "Enroll OAuth in Lab Menu 9"
+        : st.production_configured
+          ? "Configured"
+          : "Unconfigured"
+      }</span>
         </div>
         <div class="toolbar">
           <div class="toolbar-group">
-            ${
-              S.lab
-                ? `<div class="segmented">
+            ${S.lab
+        ? `<div class="segmented">
                     <button type="button" class="seg-btn ${backupTarget === "local" ? "active" : ""}" data-backup-target="local">Local Repository</button>
                     <button type="button" class="seg-btn ${backupTarget === "drive" ? "active" : ""}" data-backup-target="drive">Google Drive (storage-backup-lab)</button>
                   </div>`
-                : ""
-            }
+        : ""
+      }
           </div>
           <div class="toolbar-group">
-            ${
-              S.lab
-                ? `<button type="button" class="btn btn-secondary" id="btn-lab-init" ${backupTarget === "local" && st.local_initialized ? "disabled" : ""}>Initialize Repo…</button>
+            ${S.lab
+        ? `<button type="button" class="btn btn-secondary" id="btn-lab-init" ${backupTarget === "local" && st.local_initialized ? "disabled" : ""}>Initialize Repo…</button>
                    <button type="button" class="btn" data-quick-action="lab-backup">Run Backup Now</button>`
-                : `<button type="button" class="btn" data-quick-action="backup">Start Backup Service</button>`
-            }
+        : `<button type="button" class="btn" data-quick-action="backup">Start Backup Service</button>`
+      }
             <button type="button" class="btn btn-secondary" id="btn-load-snapshots">Refresh Snapshots</button>
             <button type="button" class="btn btn-secondary" data-quick-action="check">Verify Integrity</button>
             <button type="button" class="btn btn-secondary" data-quick-action="drive-check">Drive Quota</button>
@@ -1117,16 +1117,15 @@
         <div class="card-title-row">
           <h2 class="card-title">Staged Recovery Directories (${S.lab ? "/lab-restore" : "/var/tmp"})</h2>
         </div>
-        ${
-          restores.length === 0
-            ? '<div class="empty-state">No staged restores created yet.</div>'
-            : `<div class="table-wrap"><table><thead><tr><th>Directory</th><th>Timestamp</th><th>Recovered Files</th></tr></thead><tbody>${restores
-                .map(
-                  (r) =>
-                    `<tr><td class="mono">${escHtml(r.path)}</td><td>${escHtml(r.modified)}</td><td>${r.file_count} files</td></tr>`
-                )
-                .join("")}</tbody></table></div>`
-        }
+        ${restores.length === 0
+        ? '<div class="empty-state">No staged restores created yet.</div>'
+        : `<div class="table-wrap"><table><thead><tr><th>Directory</th><th>Timestamp</th><th>Recovered Files</th></tr></thead><tbody>${restores
+          .map(
+            (r) =>
+              `<tr><td class="mono">${escHtml(r.path)}</td><td>${escHtml(r.modified)}</td><td>${r.file_count} files</td></tr>`
+          )
+          .join("")}</tbody></table></div>`
+      }
       </div>
     `;
 
@@ -1157,11 +1156,11 @@
           </div>
         </div>
         <pre class="console">${escHtml(
-          lastHealthOutput ||
-            (sys.smb_brief
-              ? "=== Active Samba Sessions (smbstatus -b) ===\n" + sys.smb_brief
-              : "Click 'Run Full Health Check' above to capture live df -h and smbstatus output.")
-        )}</pre>
+      lastHealthOutput ||
+      (sys.smb_brief
+        ? "=== Active Samba Sessions (smbstatus -b) ===\n" + sys.smb_brief
+        : "Click 'Run Full Health Check' above to capture live df -h and smbstatus output.")
+    )}</pre>
       </div>
     `;
 
@@ -1169,8 +1168,8 @@
       S.jobs.length === 0
         ? '<div class="empty-state">No background jobs triggered in this session.</div>'
         : S.jobs
-            .map(
-              (j) => `
+          .map(
+            (j) => `
               <div style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:10px;background:var(--bg-subtle)">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px">
                   <div>
@@ -1182,8 +1181,8 @@
                 <pre class="console" style="max-height:220px">${escHtml(j.output || (j.status === "Running" ? "Task running..." : "No output"))}</pre>
               </div>
             `
-            )
-            .join("");
+          )
+          .join("");
 
     $("#logs-root").innerHTML = `
       <div class="card" style="margin-bottom:16px">
@@ -1259,35 +1258,33 @@
       browserData.entries.length === 0
         ? '<tr><td colspan="4"><div class="empty-state">This folder is currently empty.</div></td></tr>'
         : browserData.entries
-            .map((e) => {
-              const nextRel = browserSubpath ? browserSubpath + "/" + e.name : e.name;
-              return `
+          .map((e) => {
+            const nextRel = browserSubpath ? browserSubpath + "/" + e.name : e.name;
+            return `
                 <tr>
                   <td class="mono">
-                    ${
-                      e.type === "dir"
-                        ? `<button type="button" class="link-btn mono" data-enter-sub="${escHtml(nextRel)}">📁 ${escHtml(e.name)}/</button>`
-                        : `📄 ${escHtml(e.name)}`
-                    }
+                    ${e.type === "dir"
+                ? `<button type="button" class="link-btn mono" data-enter-sub="${escHtml(nextRel)}">📁 ${escHtml(e.name)}/</button>`
+                : `📄 ${escHtml(e.name)}`
+              }
                   </td>
                   <td class="mono">${escHtml(e.mode)}</td>
                   <td>${e.type === "dir" ? "Directory" : fmtBytes(e.size)}</td>
                   <td style="color:var(--text-secondary)">${escHtml(e.modified)}</td>
                 </tr>
               `;
-            })
-            .join("");
+          })
+          .join("");
 
     $("#browser-root").innerHTML = `
       <div class="card" style="margin-bottom:16px">
         <div class="toolbar">
           <div class="toolbar-group">
             <div class="segmented">${shareTabs}</div>
-            ${
-              browserSubpath
-                ? `<button type="button" class="btn btn-secondary btn-sm" data-enter-sub="${escHtml(upPath)}">↑ Up One Level</button>`
-                : ""
-            }
+            ${browserSubpath
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-enter-sub="${escHtml(upPath)}">↑ Up One Level</button>`
+        : ""
+      }
           </div>
           <span class="mono" style="color:var(--text-secondary);font-size:12.5px">/storage/projects/${escHtml(browserShare)}${browserSubpath ? "/" + escHtml(browserSubpath) : ""}</span>
         </div>
@@ -1396,6 +1393,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
           return `
             <label class="check-tile ${checked ? "checked" : ""}">
               <input type="checkbox" name="${escHtml(name)}" value="${escHtml(it)}" ${checked ? "checked" : ""}>
+              <span>${escHtml(it)}</span>
               <div style="min-width:0">
                 <div>${escHtml(it)}</div>
                 ${pMeta && pMeta.description ? `<div style="font-size:11px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(pMeta.description)}</div>` : ""}
@@ -1742,9 +1740,13 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
   function showCreateProjectModal() {
     const existing = new Set(S.projects.map((p) => p.id));
     openModal(
+      "Create SMB Share",
       "Create Project Share",
       `
         <div class="field">
+          <label for="cp-id">Share ID</label>
+          <input id="cp-id" value="${escHtml(S.next_prj)}" placeholder="PRJ001, FINANCE, LIBRARY, or number" required>
+          <span class="field-hint">Automatically creates Linux RW/RO groups, applies 2770 + POSIX default ACLs, and reloads smbd.</span>
           <label for="cp-type">Share Type</label>
           <select id="cp-type">
             <option value="standard">Standard Project (PRJ001, PRJ002…)</option>
@@ -1765,6 +1767,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       `,
       `
         <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn" id="cp-save">Create Share</button>
         <button type="button" class="btn" id="cp-save">Create Project</button>
       `,
       (body, footer) => {
@@ -1788,6 +1791,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
           }
         });
         $("#cp-save", footer).addEventListener("click", async (e) => {
+          await apiAction({ action: "project", project: $("#cp-id", body).value.trim() }, e.currentTarget);
           const project = typeSel.value === "standard" ? idInput.value.trim() : typeSel.value;
           const description = descInput.value.trim();
           await apiAction({ action: "project", project, description }, e.currentTarget);
@@ -1922,7 +1926,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     );
   }
 
-  async function showVpnConfigModal(peerName) {
+  async function showVpnConfigModal(peerName, scopeChanged = false) {
     openModal(
       "WireGuard Client Config — " + peerName,
       '<div class="empty-state">Loading client tunnel configuration...</div>',
@@ -1940,7 +1944,13 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         : "";
       const allowedMatch = data.config.match(/^AllowedIPs\s*=\s*(.+)$/m);
       const allowedText = allowedMatch ? allowedMatch[1].trim() : "10.10.10.1/32";
+      const rescanWarn = scopeChanged
+        ? `<div class="banner error" style="margin-bottom:10px">
+             <strong>⚠️ Bắt buộc cập nhật trên thiết bị Client:</strong> WireGuard không tự đồng bộ <span class="mono">AllowedIPs</span> từ server về máy khách. Hãy <strong>xoá tunnel cũ và Quét lại mã QR (hoặc tải lại file <span class="mono">${escHtml(peerName)}.conf</span>)</strong> để thiết bị định tuyến <span class="mono">${escHtml(allowedText)}</span>!
+           </div>`
+        : "";
       modalBody.innerHTML = `
+        ${rescanWarn}
         <div class="banner">
           Split-tunnel profile (<span class="mono">AllowedIPs = ${escHtml(allowedText)}</span>). Scan the QR code on mobile or download <span class="mono">${escHtml(peerName)}.conf</span> for PC/Mac.
         </div>
@@ -2068,142 +2078,152 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       }
       return;
     }
-    if (el.dataset.editShare) {
-      showEditProjectModal(el.dataset.editShare);
-      return;
-    }
-    if (el.dataset.deleteShare) {
-      showDeleteProjectModal(el.dataset.deleteShare);
-      return;
-    }
-    if (el.dataset.copy) {
-      copyText(el.dataset.copy);
-      toast("Copied: " + el.dataset.copy, "info");
-      return;
-    }
-    if (el.dataset.userFilter) {
-      userStatusFilter = el.dataset.userFilter;
-      renderUsersAndMatrix();
-      return;
-    }
-    if (el.dataset.backupTarget) {
-      backupTarget = el.dataset.backupTarget;
-      renderBackupAndSnapshots();
-      return;
-    }
-    if (el.dataset.restoreSnap) {
-      showRestoreModal(el.dataset.restoreSnap);
-      return;
-    }
-    if (el.id === "btn-lab-init") {
-      showInitRepoModal();
-      return;
-    }
-    if (el.id === "btn-restore-latest") {
-      showRestoreModal("latest");
-      return;
-    }
-    if (el.id === "act-backup-now") {
-      if (S.lab) {
-        const st = S.backup.status || {};
-        if (!st.local_initialized && backupTarget === "local") {
-          navigate("backup");
-          showInitRepoModal();
-          return;
-        }
-        await apiAction({ action: "lab-backup", target: backupTarget });
-      } else {
-        await apiAction({ action: "backup" });
+    if (el.dataset.quickProject) {
+      await apiAction({ action: "project", project: el.dataset.quickProject }, el);
+      if (el.dataset.editShare) {
+        showEditProjectModal(el.dataset.editShare);
+        return;
       }
-      return;
-    }
-    if (el.id === "btn-load-snapshots" || el.id === "btn-load-snapshots-2") {
-      el.disabled = true;
-      try {
-        const res = await fetch("/api/snapshots?target=" + encodeURIComponent(S.lab ? backupTarget : "local"));
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || "Unable to load snapshots");
-        if (backupTarget === "local") S.backup.local_snapshots = data.snapshots;
-        else S._driveSnapshots = data.snapshots;
+      if (el.dataset.deleteShare) {
+        showDeleteProjectModal(el.dataset.deleteShare);
+        return;
+      }
+      if (el.dataset.copy) {
+        copyText(el.dataset.copy);
+        toast("Copied: " + el.dataset.copy, "info");
+        return;
+      }
+      if (el.dataset.userFilter) {
+        userStatusFilter = el.dataset.userFilter;
+        renderUsersAndMatrix();
+        return;
+      }
+      if (el.dataset.backupTarget) {
+        backupTarget = el.dataset.backupTarget;
         renderBackupAndSnapshots();
-        toast("Loaded " + data.snapshots.length + " snapshot(s)", "info");
-      } catch (err) {
-        toast(err.message, "error");
-      } finally {
-        el.disabled = false;
+        return;
       }
-      return;
-    }
-    if (el.id === "menu-refresh-telemetry" || el.id === "btn-refresh-vpn") {
-      await refreshState(false);
-      return;
-    }
-    if (el.dataset.vpnConf) {
-      showVpnConfigModal(el.dataset.vpnConf);
-      return;
-    }
-    if (el.dataset.vpnRevoke) {
-      showRevokePeerModal(el.dataset.vpnRevoke);
-      return;
-    }
-    if (el.dataset.vpnSwitch) {
-      await apiAction({ action: "vpn-activate-client", peer: el.dataset.vpnSwitch }, el);
-      setTimeout(() => refreshState(true), 2200);
-      return;
-    }
-    if (el.dataset.vpnScopePeer) {
-      await apiAction(
-        {
-          action: "vpn-set-scope",
-          peer: el.dataset.vpnScopePeer,
-          scope: el.dataset.vpnNextScope,
-        },
-        el
-      );
-      return;
-    }
-    if (el.dataset.quickAction) {
-      const act = el.dataset.quickAction;
-      const payload = { action: act };
-      if (act === "teamviewer") {
-        if (!window.confirm("Install TeamViewer Host for remote administration? Business use requires a commercial license. Continue?")) return;
-        payload.confirm = "INSTALL";
+      if (el.dataset.restoreSnap) {
+        showRestoreModal(el.dataset.restoreSnap);
+        return;
       }
-      if (["lab-backup", "check", "snapshots"].includes(act) && S.lab) {
-        payload.target = backupTarget;
+      if (el.id === "btn-lab-init") {
+        showInitRepoModal();
+        return;
       }
-      if (act === "health") navigate("health");
-      await apiAction(payload, el);
-    }
-  });
+      if (el.id === "btn-restore-latest") {
+        showRestoreModal("latest");
+        return;
+      }
+      if (el.id === "act-backup-now") {
+        if (S.lab) {
+          const st = S.backup.status || {};
+          if (!st.local_initialized && backupTarget === "local") {
+            navigate("backup");
+            showInitRepoModal();
+            return;
+          }
+          await apiAction({ action: "lab-backup", target: backupTarget });
+        } else {
+          await apiAction({ action: "backup" });
+        }
+        return;
+      }
+      if (el.id === "btn-load-snapshots" || el.id === "btn-load-snapshots-2") {
+        el.disabled = true;
+        try {
+          const res = await fetch("/api/snapshots?target=" + encodeURIComponent(S.lab ? backupTarget : "local"));
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Unable to load snapshots");
+          if (backupTarget === "local") S.backup.local_snapshots = data.snapshots;
+          else S._driveSnapshots = data.snapshots;
+          renderBackupAndSnapshots();
+          toast("Loaded " + data.snapshots.length + " snapshot(s)", "info");
+        } catch (err) {
+          toast(err.message, "error");
+        } finally {
+          el.disabled = false;
+        }
+        return;
+      }
+      if (el.id === "menu-refresh-telemetry" || el.id === "btn-refresh-vpn") {
+        await refreshState(false);
+        return;
+      }
+      if (el.dataset.vpnConf) {
+        showVpnConfigModal(el.dataset.vpnConf);
+        return;
+      }
+      if (el.dataset.vpnRevoke) {
+        showRevokePeerModal(el.dataset.vpnRevoke);
+        return;
+      }
+      if (el.dataset.vpnSwitch) {
+        await apiAction({ action: "vpn-activate-client", peer: el.dataset.vpnSwitch }, el);
+        setTimeout(() => refreshState(true), 2200);
+        return;
+      }
+      if (el.dataset.vpnScopePeer) {
+        const peer = el.dataset.vpnScopePeer;
+        await apiAction(
+          {
+            action: "vpn-set-scope",
+            peer,
+            scope: el.dataset.vpnNextScope,
+          },
+          el
+        );
+        showVpnConfigModal(peer, true);
+        return;
+      }
+      if (el.dataset.quickAction) {
+        const act = el.dataset.quickAction;
+        const payload = { action: act };
+        if (act === "teamviewer") {
+          if (!window.confirm("Install TeamViewer Host for remote administration? Business use requires a commercial license. Continue?")) return;
+          payload.confirm = "INSTALL";
+        }
+        if (["lab-backup", "check", "snapshots"].includes(act) && S.lab) {
+          payload.target = backupTarget;
+        }
+        if (act === "health") navigate("health");
+        await apiAction(payload, el);
+      }
+    });
 
   $("#user-search-input")?.addEventListener("input", (e) => {
     userSearch = e.target.value;
     renderUsersAndMatrix();
   });
 
-  $("#share-search-input")?.addEventListener("input", (e) => {
-    shareSearch = e.target.value;
-    renderShares();
-  });
+  $("#inline-create-project-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = $("#inline-project-id");
+    const btn = e.currentTarget.querySelector("button[type='submit']");
+    await apiAction({ action: "project", project: inp.value.trim() }, btn);
+    inp.value = "";
+    $("#share-search-input")?.addEventListener("input", (e) => {
+      shareSearch = e.target.value;
+      renderShares();
+    });
 
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      closeAllPopovers();
-      if (backdrop.classList.contains("open")) closeModal();
-      return;
-    }
-    const tag = (document.activeElement && document.activeElement.tagName) || "";
-    if (["INPUT", "SELECT", "TEXTAREA"].includes(tag)) return;
-    if (e.key === "/" && activeView === "users") {
-      e.preventDefault();
-      $("#user-search-input")?.focus();
-    } else if (e.key === "r" || e.key === "R") {
-      refreshState(false);
-    }
-  });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeAllPopovers();
+        if (backdrop.classList.contains("open")) closeModal();
+        return;
+      }
+      const tag = (document.activeElement && document.activeElement.tagName) || "";
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(tag)) return;
+      if (e.key === "/" && activeView === "users") {
+        e.preventDefault();
+        $("#user-search-input")?.focus();
+      } else if (e.key === "r" || e.key === "R") {
+        refreshState(false);
+      }
+    });
 
-  navigate(activeView);
-  renderAll();
-  syncJobPoller();
-})();
+    navigate(activeView);
+    renderAll();
+    syncJobPoller();
+  })();

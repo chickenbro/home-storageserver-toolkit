@@ -36,3 +36,6 @@ Open `http://localhost:8080` from the local console (or an explicit SSH local po
 - **Loopback Guard:** Rejects any `Host` header outside `localhost:<port>` / `127.0.0.1:<port>` (`HTTP 403`) and binds `127.0.0.1` (`docker-lab/portal-compose.yaml` publishes `127.0.0.1:8080:8080`).
 - **Authentication & CSRF:** Enforces `PORTAL_PASSWORD` >= 16 characters, constant-time Basic Auth (`hmac.compare_digest`), and per-boot random CSRF tokens (`X-CSRF-Token` / `csrf` field) on every state-changing `POST`.
 - **Strict Nonce CSP:** Self-contained HTML/CSS/JS with per-boot cryptographic `script-src 'nonce-...'`, `default-src 'none'`, `frame-ancestors 'none'`, and zero external CDN requests.
+
+### Optional remote administration
+Guided Setup → XFCE Desktop or TeamViewer Host. Host installation requires explicit confirmation and is rejected in Docker Lab. Account assignment, MFA and commercial licensing are manual. See [Greenfield Setup](../docs/GREENFIELD-SETUP.md). Portal remains loopback-only.

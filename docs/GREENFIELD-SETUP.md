@@ -105,9 +105,16 @@ Mở https://www.duckdns.org trên PC, đăng nhập, tạo tên duy nhất (ví
 Menu 5 khởi tạo wg0, chọn exit nếu chưa tạo peer. Router > Port Forwarding / Virtual Server: tạo UDP 51820 external -> IP LAN server, internal UDP 51820. Không dùng DMZ, không mở TCP445.
 Menu 5 chọn add, nhập tên designer01-pc, octet 2 (peer tiếp theo 3, 4...), hostname DuckDNS đầy đủ. File /etc/wireguard/clients/designer01-pc.conf chứa private key. Không chia sẻ giữa nhân viên. Chọn N khi hỏi QR nếu không cần. Chuyển file bằng USB tin cậy hoặc kênh bảo mật; không đưa vào Git. Admin có thể copy vào USB riêng đã mount writable bằng sudo cp với đúng mountpoint, rồi umount. Không thay quyền cả thư mục WireGuard để lấy file.
 
-### 07.5 Snapshots và backup
-Menu 7 bật Sanoid. Menu 8 chạy rclone config: chọn n (new remote), tên gdrive, chọn storage Google Drive theo tên hiển thị (số thay đổi theo phiên bản), client ID/secret để mặc định nếu không có cấu hình riêng, scope full Drive cho tài khoản backup chuyên dụng, root folder/service account mặc định nếu không dùng. Chọn OAuth theo hướng dẫn rclone. Nếu server không có browser, chọn không dùng browser tại server và chạy lệnh rclone authorize được in ra trên PC tin cậy có rclone (https://rclone.org/downloads/); đăng nhập Google, copy token về console. Không chia sẻ token. Chọn My Drive nếu không dùng Shared Drive; xác nhận remote, q thoát config. Nhập gdrive vào script. Gõ INIT chỉ khi chắc chắn đây là repository mới. Nếu lỗi auth/quota, dừng, không tạo repo khác tùy tiện.
-Backup password nằm /etc/storage-backup/password; admin lưu offline cùng thông tin OAuth recovery và remote. Không mất password. Timer 02:00 giờ VN. Chưa tự động prune Restic; theo dõi quota và có thêm bản offline.
+### 07.5 Snapshots và Google Drive backup
+
+1. Chọn menu 7 để bật snapshot, sau đó menu 8 > 1 để kết nối Google Drive mới (tên gdrive).
+2. Dùng tài khoản Google chuyên dụng của công ty. Nếu có trình duyệt trên server, chọn Yes khi Rclone hỏi và đăng nhập Google, Allow.
+3. Nếu server không có trình duyệt, chọn No. Trên PC Windows tải Rclone tại https://rclone.org/downloads/, giải nén, mở PowerShell tại thư mục chứa rclone.exe. Chạy lệnh rclone authorize mà server hiển thị (đổi rclone thành .\rclone.exe trên PowerShell). Đăng nhập Google trong browser, Allow, copy toàn bộ token theo hướng dẫn vào console server. Không gửi token qua chat.
+4. Chọn No nếu không dùng Shared Drive. Script kiểm tra kết nối Google Drive. Nếu kết nối đã có, menu 8 > 2 và chọn số remote.
+5. Nhập INIT chỉ khi tạo repository mới, trống. Script tạo thư mục storage-backup và bật timer 02:00 theo giờ server.
+6. Chọn menu 19 để chạy backup ngay sau khi tạo project và file thử. Chọn menu 17 để restore thử, menu 13 để verify.
+
+Lưu offline mật khẩu /etc/storage-backup/password và cấu hình /root/.config/rclone/rclone.conf (chứa token bí mật). Không đưa vào Git. Google Drive chứa repository Restic mã hóa, không phải file CAD mở trực tiếp. Theo dõi quota, retention chưa tự động prune. Không nghiệm thu nếu chưa backup và restore thành công.
 
 ### 07.6 Quản trị, desktop và UPS
 Menu 9 bật Cockpit. Trên PC admin LAN mở https://IP-SERVER:9090; chứng chỉ tự ký cần xác minh với admin trước khi chấp nhận. Đăng nhập Linux admin. Menu 15 bật monitoring local journal. Menu 10 nếu muốn XFCE desktop local, không phải remote desktop cho nhân viên. Menu 11 chỉ với UPS USB HID hỗ trợ; nhập USB khi đã xác nhận, ENABLE chỉ sau kiểm tra upsc và chuẩn bị maintenance window. Không thử cắt điện trên dữ liệu thật.

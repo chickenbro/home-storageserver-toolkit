@@ -742,6 +742,21 @@ def save_client_secret(username, password):
     tmp_file.replace(SECRETS_FILE)
 
 
+def _detect_lan_ip():
+    for item in os.environ.get("PORTAL_ALLOWED_HOSTS", "").split(","):
+        host = item.strip().partition(":")[0].strip()
+        if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+", host) and not host.startswith(
+            ("127.", "10.10.10.")
+        ):
+            return host
+    if shutil.which("ip"):
+        out = run(["ip", "-4", "route", "get", "1.1.1.1"], check=False)
+        m = re.search(r"\bsrc\s+([0-9.]+)", out)
+        if m:
+            return m.group(1)
+    return "127.0.0.1" if LAB else "192.168.1.73"
+
+
 def build_user_kit_bytes(username, requested_peer=""):
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", username or ""):
         raise ValueError("Invalid username")
@@ -769,6 +784,7 @@ def build_user_kit_bytes(username, requested_peer=""):
     qr_svg = render_qr_svg(conf_text) if conf_text else ""
     vpn_enabled = pathlib.Path("/etc/wireguard/wg0.conf").is_file() or bool(peer_name)
     server_ip = "10.10.10.1" if (vpn_enabled or not LAB) else "127.0.0.1"
+    lan_ip = _detect_lan_ip()
 
     zip_bytes = onboardlib.build_client_kit_zip(
         username=username,
@@ -778,6 +794,7 @@ def build_user_kit_bytes(username, requested_peer=""):
         project_meta=db.get("project_meta"),
         compute_mode_fn=compute_mode,
         server_ip=server_ip,
+        lan_ip=lan_ip,
         peer_name=peer_name,
         conf_text=conf_text,
         qr_svg=qr_svg,

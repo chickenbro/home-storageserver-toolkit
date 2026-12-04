@@ -1638,9 +1638,9 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         </div>
         <div class="preview-box" style="font-size:12.5px;color:var(--text-secondary);line-height:1.65">
           <div style="font-size:11px;font-weight:650;color:#ffffff;margin-bottom:4px;text-transform:uppercase">Included in <span class="mono">${escHtml(username)}-storage-kit.zip</span></div>
+          <div>• <span class="mono">Mount-LAN-Windows.bat</span> &amp; <span class="mono">Mount-LAN-macOS.inetloc / .command</span> — Direct office LAN mount (no VPN needed, password saved)</div>
+          <div>• <span class="mono">Mount-VPN-Windows.bat</span> &amp; <span class="mono">Mount-VPN-macOS.inetloc / .command</span> — Remote VPN mount (<span class="mono">10.10.10.1</span>, password saved)</div>
           <div>• <span class="mono">${escHtml(selectedDefaultPeer || username)}.conf</span> (+ QR <span class="mono">.svg</span>) — WireGuard VPN config</div>
-          <div>• <span class="mono">Mount-Windows.bat</span> — 1-click Windows mount (username &amp; password pre-configured)</div>
-          <div>• <span class="mono">Mount-macOS.inetloc</span> &amp; <span class="mono">Mount-macOS.command</span> — 1-click macOS Finder mount (password pre-configured)</div>
         </div>
       `,
       `

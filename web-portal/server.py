@@ -929,6 +929,23 @@ def execute_locked(f, admin):
         append_audit(f"Created project share '{p}'")
         return {"message": f"Share '{p}' created with POSIX ACLs and SMB3 config."}
 
+    if action == "delete-project":
+        p = one("project").strip().upper()
+        if not admin.valid_project_id(p) or p not in projects:
+            raise ValueError(f"Unknown project share '{p}'")
+        if one("confirm").strip().upper() != p:
+            raise ValueError(f"Confirmation must match '{p}'")
+        share_dir = admin.B / p
+        if share_dir.exists():
+            items = [e.name for e in share_dir.iterdir() if e.name != ".zfs"]
+            if items:
+                raise ValueError(
+                    f"Cannot delete '{p}': share is not empty ({len(items)} item(s) present)"
+                )
+        admin.remove_empty_project(p)
+        append_audit(f"Deleted empty project share '{p}'")
+        return {"message": f"Deleted empty share '{p}' and removed SMB/POSIX groups."}
+
     if action in ("roles", "projects", "status"):
         if user not in users:
             raise ValueError(f"Unknown user '{user}'")

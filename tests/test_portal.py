@@ -299,6 +299,45 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
             )
             self.assertEqual(resp_trav.status, 400)
 
+            # 7. Delete project blocks non-empty PRJ001 and deletes empty LIBRARY
+            resp_del_fail, raw_del_fail = self._request(
+                "POST",
+                "/api/action",
+                body=json.dumps(
+                    {"action": "delete-project", "project": "PRJ001", "confirm": "PRJ001"}
+                ),
+                headers={
+                    "Authorization": self.auth_header,
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": self.portal.CSRF,
+                },
+            )
+            self.assertEqual(resp_del_fail.status, 400)
+            self.assertIn("not empty", json.loads(raw_del_fail)["error"])
+
+            resp_del_ok, raw_del_ok = self._request(
+                "POST",
+                "/api/action",
+                body=json.dumps(
+                    {
+                        "action": "delete-project",
+                        "project": "LIBRARY",
+                        "confirm": "LIBRARY",
+                    }
+                ),
+                headers={
+                    "Authorization": self.auth_header,
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": self.portal.CSRF,
+                },
+            )
+            self.assertEqual(resp_del_ok.status, 200, raw_del_ok)
+            remaining_ids = [
+                p["id"] for p in json.loads(raw_del_ok)["state"]["projects"]
+            ]
+            self.assertNotIn("LIBRARY", remaining_ids)
+            self.assertIn("PRJ001", remaining_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

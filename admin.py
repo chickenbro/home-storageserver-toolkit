@@ -358,6 +358,51 @@ def zaction(snapshot):
         call("zfs", "set", "quota=" + q, ds)
 
 
+def project_is_empty(p):
+    d = B / p
+    if not d.exists():
+        return True
+    return not any(e.name != ".zfs" for e in d.iterdir())
+
+
+def remove_empty_project(p):
+    if not valid_project_id(p) or p not in db["projects"]:
+        raise ValueError(f"Unknown project '{p}'")
+    if not project_is_empty(p):
+        raise ValueError(f"Cannot delete '{p}': share still contains files or folders")
+    if P.Path("/run/samba/smbd.pid").exists():
+        s.run(
+            ["smbcontrol", "smbd", "close-share", p],
+            stdout=s.DEVNULL,
+            stderr=s.DEVNULL,
+            check=False,
+        )
+    d = B / p
+    if local:
+        if d.exists():
+            d.rmdir()
+    else:
+        call("zfs", "destroy", "-r", "storage/projects/" + p)
+    db["projects"] = [x for x in db["projects"] if x != p]
+    for uobj in db["users"].values():
+        if p in uobj.get("projects", []):
+            uobj["projects"].remove(p)
+    save()
+    sync()
+    if shutil.which("groupdel"):
+        for g in gs(p):
+            s.run(["groupdel", g], stdout=s.DEVNULL, stderr=s.DEVNULL, check=False)
+    defpersist()
+
+
+def delete_project_interactive():
+    p = pick(db["projects"], "Select empty project to delete (0 cancel): ")
+    confirm = input(f"Type {p} to confirm deleting empty share: ").strip().upper()
+    if confirm != p:
+        raise ValueError("Confirmation mismatch")
+    remove_empty_project(p)
+
+
 def list_roles():
     for i, r in enumerate(roles, 1):
         print(f"{i}. {r}")
@@ -412,6 +457,7 @@ def main():
         ("Quota", lambda: zaction(False)),
         ("Health", lambda: (call("df", "-h", str(B)), call("smbstatus"))),
         ("Reconcile", sync),
+        ("Delete empty project", delete_project_interactive),
     ]
     while True:
         for i, (n, _) in enumerate(actions, 1):

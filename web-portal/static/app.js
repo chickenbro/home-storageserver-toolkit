@@ -731,6 +731,7 @@
               </div>
               <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px">
                 <button type="button" class="btn btn-secondary btn-sm" data-browse-share="${escHtml(p.id)}">Browse Files &amp; ACL</button>
+                <button type="button" class="btn btn-danger btn-sm" data-delete-share="${escHtml(p.id)}" ${p.item_count > 0 ? 'disabled title="Share contains data — cannot delete non-empty project"' : 'title="Delete this empty project share"'}>Delete</button>
               </div>
             </div>
           `;
@@ -1551,6 +1552,28 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     );
   }
 
+  function showDeleteProjectModal(shareId) {
+    openModal(
+      "Delete Empty Project — " + shareId,
+      `
+        <div class="banner error">
+          Confirm deleting empty share <strong class="mono">${escHtml(shareId)}</strong> (<span class="mono">0 items</span>).
+          This removes <span class="mono">/storage/projects/${escHtml(shareId)}</span>, its Samba share definition, and unassigns it from users. Non-empty shares are strictly blocked from deletion.
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn btn-danger" id="dp-save">Delete Empty Share</button>
+      `,
+      (_body, footer) => {
+        $("#dp-save", footer).addEventListener("click", async (e) => {
+          await apiAction({ action: "delete-project", project: shareId, confirm: shareId }, e.currentTarget);
+          closeModal();
+        });
+      }
+    );
+  }
+
   function showInitRepoModal() {
     openModal(
       "Initialize Encrypted Restic Repository",
@@ -1768,6 +1791,10 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     }
     if (el.dataset.quickProject) {
       await apiAction({ action: "project", project: el.dataset.quickProject }, el);
+      return;
+    }
+    if (el.dataset.deleteShare) {
+      showDeleteProjectModal(el.dataset.deleteShare);
       return;
     }
     if (el.dataset.copy) {

@@ -30,17 +30,20 @@ class ProductionSafetyTest(unittest.TestCase):
             "compose.yaml",
             "docker-lab/test-compose.yaml",
             "docker-lab/windows-compose.yaml",
+            "docker-lab/portal-compose.yaml",
+            "docker-lab/vpn-compose.yaml",
         ]:
             text = (ROOT / rel).read_text()
             self.assertNotIn("privileged:", text, rel)
             self.assertNotIn("devices:", text, rel)
             self.assertNotIn("/dev/", text, rel)
             for port_match in re.findall(
-                r'["\']?([0-9.:]+:[0-9]+->445|[0-9.:]+:445)["\']?', text
+                r'["\']?([0-9.:]+:[0-9]+->(?:445|8080|51820)|[0-9.:]+:(?:445|8080|51820)(?:/udp)?)["\']?',
+                text,
             ):
                 self.assertTrue(
                     port_match.startswith("127.0.0.1:"),
-                    f"Non-loopback SMB port binding in {rel}: {port_match}",
+                    f"Non-loopback port binding in {rel}: {port_match}",
                 )
 
     def test_lab_backup_never_targets_production_repository(self):

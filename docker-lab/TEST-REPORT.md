@@ -17,7 +17,8 @@
 | 4. Windows Client (`client-setup/*.ps1` & `.cmd`) | 8 | 6 | 0 | 0 | 2 |
 | 5. Backup & Restore (Local Restic & Google Drive `storage-backup-lab`) | 7 | 6 | 0 | 1 | 0 |
 | 6. Production Safety Guards & Ubuntu Hardware/VM Scope | 10 | 4 | 0 | 0 | 6 |
-| **Total** | **51** | **42** | **0** | **1** | **8** |
+| 7. Interactive Web Portal (`web-portal/` + `static/`) | 8 | 8 | 0 | 0 | 0 |
+| **Total** | **59** | **50** | **0** | **1** | **8** |
 
 - **`FAIL = 0`:** All 8 defects discovered during static audit and live container execution were fixed directly in the source code and re-tested to `PASS`.
 - **`BLOCKED = 1`:** Live Google Drive OAuth upload/restore against `rclone:labdrive:storage-backup-lab` requires interactive human browser login to a dedicated Google test account (automated guard verified that `lab-backup` strictly targets `storage-backup-lab` and never touches production `storage-backup`).
@@ -136,6 +137,21 @@ Additional lifecycle checks executed in `docker-lab/test.sh`:
 | `PS-08` | `duckdns/` | Live DuckDNS public IPv4 update service & `duckdns.timer` | **NOT TESTED** | Requires Ubuntu 24.04 `systemd` + dedicated DuckDNS test subdomain/token |
 | `PS-09` | `scripts/ups.sh` | NUT `usbhid-ups` enumeration (`upsc`) and controlled low-battery shutdown | **NOT TESTED** | Requires physical Ubuntu server connected to USB HID UPS during maintenance window |
 | `PS-10` | `setup.sh` & `operation.sh` | Full Ubuntu 24.04 guided host setup, Cockpit (`:9090`), and post-reboot `verify.sh` acceptance | **NOT TESTED** | Requires dedicated Ubuntu Server 24.04 LTS VM or bare-metal host |
+
+---
+
+### 3.7 Web Portal Admin Console Validation (`tests/test_portal.py` & `docker-lab/test-portal.sh`)
+
+| Test ID | Check Description | Status | Evidence |
+|---|---|---|---|
+| `WP-01` | Separated static UI serving (`/static/index.html`, `/static/styles.css`, `/static/app.js`) & traversal block | **PASS** | `200 OK` on allowlisted assets; `/static/../server.py` returns `404` |
+| `WP-02` | Security headers: `Host` loopback check (`403`), Basic Auth (`401`), CSRF (`403`), and `script-src 'self'` CSP | **PASS** | Verified in `tests/test_portal.py` and live HTTP checks |
+| `WP-03` | Live Dashboard telemetry (`CPU %`, `RAM`, `System Disk`, `Storage Pool`, `Uptime`, `Services Status`, `Project Donut`) | **PASS** | Verified via `GET /api/state` inside Ubuntu 24.04 container |
+| `WP-04` | Project share provisioning (`PRJ001`, `FINANCE`, `LIBRARY`) via `POST /api/action` | **PASS** | Created shares, Linux RW/RO groups, `2770` POSIX ACLs, and reloaded `smbd` |
+| `WP-05` | Interactive User CRUD (`create-user`, `update-user`, `password`, `Disable`/`Enable`) + live Samba SMB3 enforcement | **PASS** | Verified real `smbclient` upload as `Designer`, write-deny on downgrade to `Viewer`, login block on `Disable`, and login with reset password |
+| `WP-06` | Subdirectory File Browser & POSIX ACL inspector (`/api/share?name=PRJ001&path=...`) | **PASS** | Listed uploaded `.dwg` files & `getfacl` output; blocked `../../etc` with `400` |
+| `WP-07` | Async Restic `lab-init` -> `lab-backup` -> `/api/snapshots` -> `check` -> staged `restore` (`0700`) | **PASS** | Restored SHA-256 matched original SMB-uploaded file in `/lab-restore/portal-restore-*` |
+| `WP-08` | Auto-start via `entrypoint.sh` (`PORTAL_PASSWORD`) & full state persistence across `docker compose restart` | **PASS** | Verified in `docker-lab/test-portal.sh` |
 
 ---
 

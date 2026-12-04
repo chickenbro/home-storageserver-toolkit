@@ -1,212 +1,1276 @@
 #!/usr/bin/env python3
-"""Local-only management portal. No arbitrary shell execution."""
+"""Local-only interactive storage management portal. No arbitrary shell execution."""
+
 import base64
-import operations as opslib
+import datetime
 import fcntl
-import importlib.machinery
-import importlib.util
-from unittest.mock import patch
 import hmac
 import html
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import secrets
+import shutil
+import socket
+import stat
 import subprocess
+import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlparse
+
+_HERE = pathlib.Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+import operations as opslib  # noqa: E402
 
 LAB = os.getenv("STORAGE_BACKEND") == "local"
+PORT = int(os.environ.get("PORTAL_PORT", "8080"))
 STATE = pathlib.Path("/var/lib/toolkit/state.json")
-PASSWORD = os.environ.get("PORTAL_PASSWORD", "")
+AUDIT_LOG = pathlib.Path("/var/lib/toolkit/audit.log")
+PROJECTS_DIR = pathlib.Path("/storage/projects")
+STATIC_DIR = (
+    _HERE / "static"
+    if (_HERE / "static").is_dir()
+    else pathlib.Path("/usr/local/share/storage-portal/static")
+)
+ADMIN_BIN = (
+    pathlib.Path("/usr/local/sbin/storage-admin")
+    if pathlib.Path("/usr/local/sbin/storage-admin").exists()
+    else _HERE.parent / "admin.py"
+)
 CSRF = secrets.token_urlsafe(32)
-ROLES = ["System Admin", "Director", "Project Manager", "Designer", "Viewer", "Accountant", "Backup Operator"]
-if len(PASSWORD) < 16:
-    raise SystemExit("Set PORTAL_PASSWORD (at least 16 characters)")
-if os.geteuid() != 0:
-    raise SystemExit("Root required")
+STATIC_ASSETS = {
+    "styles.css": "text/css; charset=utf-8",
+    "app.js": "application/javascript; charset=utf-8",
+}
+ROLES = [
+    "System Admin",
+    "Director",
+    "Project Manager",
+    "Designer",
+    "Viewer",
+    "Accountant",
+    "Backup Operator",
+]
 
-def run(args, data=None):
-    result = subprocess.run(args, input=data, text=True, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, timeout=120)
-    if result.returncode:
-        raise ValueError("Operation failed: " + result.stdout[-2000:])
-    return result.stdout[-12000:]
+ROLE_POLICY_REFERENCE = [
+    {
+        "role": "Director",
+        "assigned": "rw",
+        "unassigned": "rw",
+        "finance": "rw",
+        "library": "rw",
+        "note": "Full Read/Write across all standard projects, FINANCE, and LIBRARY.",
+    },
+    {
+        "role": "Project Manager",
+        "assigned": "rw",
+        "unassigned": "none",
+        "finance": "none",
+        "library": "ro",
+        "note": "Read/Write on assigned projects; Read-Only on LIBRARY.",
+    },
+    {
+        "role": "Designer",
+        "assigned": "rw",
+        "unassigned": "none",
+        "finance": "none",
+        "library": "ro",
+        "note": "Read/Write on assigned CAD/design projects; Read-Only on LIBRARY.",
+    },
+    {
+        "role": "Viewer",
+        "assigned": "ro",
+        "unassigned": "none",
+        "finance": "none",
+        "library": "ro",
+        "note": "Read-Only on assigned projects and LIBRARY.",
+    },
+    {
+        "role": "Accountant",
+        "assigned": "none",
+        "unassigned": "none",
+        "finance": "rw",
+        "library": "none",
+        "note": "Exclusive Read/Write access to FINANCE share.",
+    },
+    {
+        "role": "System Admin",
+        "assigned": "none",
+        "unassigned": "none",
+        "finance": "none",
+        "library": "none",
+        "note": "Server/infrastructure administration only; zero implicit SMB file access.",
+    },
+    {
+        "role": "Backup Operator",
+        "assigned": "none",
+        "unassigned": "none",
+        "finance": "none",
+        "library": "none",
+        "note": "Backup/recovery operations only; zero implicit SMB share access.",
+    },
+]
+
+_PREV_CPU = None
+
+
+def get_password():
+    return os.environ.get("PORTAL_PASSWORD", "")
+
+
+def validate_startup():
+    if len(get_password()) < 16:
+        raise SystemExit("Set PORTAL_PASSWORD (at least 16 characters)")
+    if os.geteuid() != 0:
+        raise SystemExit("Root required")
+
+
+def load_admin_module():
+    loader = importlib.machinery.SourceFileLoader("storage_admin", str(ADMIN_BIN))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def compute_mode(user_obj, project_id):
+    roles = user_obj.get("roles", [])
+    if user_obj.get("disabled"):
+        return "none"
+    if "Director" in roles:
+        return "rw"
+    if project_id == "FINANCE":
+        return "rw" if "Accountant" in roles else "none"
+    if project_id == "LIBRARY":
+        return (
+            "ro"
+            if set(roles) & {"Designer", "Viewer", "Project Manager"}
+            else "none"
+        )
+    if project_id not in user_obj.get("projects", []):
+        return "none"
+    if set(roles) & {"Designer", "Project Manager"}:
+        return "rw"
+    if "Viewer" in roles:
+        return "ro"
+    return "none"
+
+
+def run(args, data=None, check=True):
+    result = subprocess.run(
+        args,
+        input=data,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=120,
+    )
+    if check and result.returncode:
+        detail = (result.stdout or "").strip()[-2000:]
+        raise ValueError(f"Command failed: {detail or args[0]}")
+    return (result.stdout or "")[-12000:]
+
 
 def state():
-    return json.loads(STATE.read_text()) if STATE.exists() else {"users": {}, "projects": []}
+    if STATE.exists():
+        try:
+            data = json.loads(STATE.read_text())
+            if isinstance(data, dict):
+                return {
+                    "users": dict(data.get("users") or {}),
+                    "projects": list(data.get("projects") or []),
+                }
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {"users": {}, "projects": []}
+
+
+def append_audit(entry):
+    try:
+        AUDIT_LOG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with AUDIT_LOG.open("a", encoding="utf-8") as handle:
+            handle.write(f"[{stamp}] [portal] {entry}\n")
+    except OSError:
+        pass
+
+
+def read_audit_tail(limit=40):
+    if not AUDIT_LOG.is_file():
+        return []
+    try:
+        lines = [
+            ln.strip()
+            for ln in AUDIT_LOG.read_text(errors="replace").splitlines()
+            if ln.strip()
+        ]
+        return list(reversed(lines[-limit:]))
+    except OSError:
+        return []
+
+
+def next_suggested_prj(projects):
+    nums = []
+    for p in projects:
+        m = re.fullmatch(r"PRJ([0-9]{3,8})", p)
+        if m:
+            nums.append(int(m.group(1)))
+    nxt = (max(nums) + 1) if nums else 1
+    return f"PRJ{nxt:03d}"
+
+
+def share_summary(project_id, users_map):
+    share_path = PROJECTS_DIR / project_id
+    item_count = 0
+    total_bytes = 0
+    exists = share_path.is_dir()
+    if exists:
+        try:
+            for child in share_path.iterdir():
+                item_count += 1
+                try:
+                    if child.is_file():
+                        total_bytes += child.stat().st_size
+                    elif child.is_dir():
+                        for sub in child.rglob("*"):
+                            if sub.is_file():
+                                total_bytes += sub.stat().st_size
+                except OSError:
+                    continue
+        except OSError:
+            pass
+    rw_users = []
+    ro_users = []
+    for uname in sorted(users_map):
+        m = compute_mode(users_map[uname], project_id)
+        if m == "rw":
+            rw_users.append(uname)
+        elif m == "ro":
+            ro_users.append(uname)
+    kind = (
+        "Restricted Finance"
+        if project_id == "FINANCE"
+        else "Shared Reference Library"
+        if project_id == "LIBRARY"
+        else "Standard Project"
+    )
+    return {
+        "id": project_id,
+        "kind": kind,
+        "path": str(share_path),
+        "exists": exists,
+        "item_count": item_count,
+        "total_bytes": total_bytes,
+        "rw_users": rw_users,
+        "ro_users": ro_users,
+    }
+
+
+def inspect_share_details(project_id, subpath=""):
+    if not re.fullmatch(r"PRJ[0-9]{3,8}|FINANCE|LIBRARY", project_id):
+        raise ValueError("Invalid share identifier")
+    db = state()
+    if project_id not in db["projects"]:
+        raise ValueError(f"Share '{project_id}' does not exist")
+    root_path = (PROJECTS_DIR / project_id).resolve()
+    clean_sub = (subpath or "").strip("/")
+    if clean_sub and (".." in clean_sub.split("/") or "\x00" in clean_sub):
+        raise ValueError("Invalid directory path")
+    target_path = (root_path / clean_sub).resolve() if clean_sub else root_path
+    if not target_path.is_relative_to(root_path):
+        raise ValueError("Path escapes share root")
+    if target_path.exists() and not target_path.is_dir():
+        raise ValueError("Requested path is not a directory")
+
+    entries = []
+    if target_path.is_dir():
+        for entry in sorted(
+            target_path.iterdir(),
+            key=lambda p: (not p.is_dir(), p.name.lower()),
+        )[:150]:
+            try:
+                st = entry.lstat()
+                entries.append(
+                    {
+                        "name": entry.name,
+                        "type": "dir" if stat.S_ISDIR(st.st_mode) else "file",
+                        "size": st.st_size if stat.S_ISREG(st.st_mode) else 0,
+                        "mode": stat.filemode(st.st_mode),
+                        "modified": datetime.datetime.fromtimestamp(
+                            st.st_mtime
+                        ).strftime("%Y-%m-%d %H:%M:%S"),
+                    }
+                )
+            except OSError:
+                continue
+    acl_text = ""
+    if target_path.exists() and shutil.which("getfacl"):
+        acl_text = run(["getfacl", "-p", str(target_path)], check=False).strip()
+    summary = share_summary(project_id, db["users"])
+    summary["subpath"] = clean_sub
+    summary["entries"] = entries
+    summary["acl"] = acl_text
+    return summary
+
+
+def _read_cpu_sample():
+    stat_file = pathlib.Path("/proc/stat")
+    if not stat_file.is_file():
+        return None
+    try:
+        first = stat_file.read_text().splitlines()[0].split()
+        if first[0] != "cpu":
+            return None
+        nums = [int(x) for x in first[1:]]
+        idle = nums[3] + (nums[4] if len(nums) > 4 else 0)
+        return sum(nums), idle
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def sample_cpu_percent():
+    global _PREV_CPU
+    cur = _read_cpu_sample()
+    if cur is None:
+        try:
+            cores = os.cpu_count() or 1
+            return min(100.0, round((os.getloadavg()[0] / cores) * 100.0, 1))
+        except OSError:
+            return 0.0
+    if _PREV_CPU is None:
+        _PREV_CPU = cur
+        time.sleep(0.03)
+        cur = _read_cpu_sample() or cur
+    total_d = cur[0] - _PREV_CPU[0]
+    idle_d = cur[1] - _PREV_CPU[1]
+    _PREV_CPU = cur
+    if total_d <= 0:
+        return 2.0
+    return round(max(0.0, min(100.0, ((total_d - idle_d) / total_d) * 100.0)), 1)
+
+
+def read_ram_usage():
+    meminfo = pathlib.Path("/proc/meminfo")
+    if meminfo.is_file():
+        vals = {}
+        try:
+            for ln in meminfo.read_text().splitlines():
+                k, _, rest = ln.partition(":")
+                parts = rest.strip().split()
+                if parts and parts[0].isdigit():
+                    vals[k] = int(parts[0]) * 1024
+            total = vals.get("MemTotal", 0)
+            avail = vals.get("MemAvailable", vals.get("MemFree", 0))
+            if total > 0:
+                used = max(0, total - avail)
+                return {
+                    "total": total,
+                    "used": used,
+                    "percent": round((used / total) * 100.0, 1),
+                }
+        except OSError:
+            pass
+    return {"total": 0, "used": 0, "percent": 0.0}
+
+
+def read_os_and_uptime():
+    os_pretty = "Ubuntu 24.04 LTS"
+    os_rel = pathlib.Path("/etc/os-release")
+    if os_rel.is_file():
+        try:
+            for ln in os_rel.read_text().splitlines():
+                if ln.startswith("PRETTY_NAME="):
+                    os_pretty = ln.partition("=")[2].strip().strip('"')
+                    break
+        except OSError:
+            pass
+    uptime_human = "Active"
+    up_file = pathlib.Path("/proc/uptime")
+    if up_file.is_file():
+        try:
+            secs = int(float(up_file.read_text().split()[0]))
+            days, rem = divmod(secs, 86400)
+            hours, rem = divmod(rem, 3600)
+            mins = rem // 60
+            if days > 0:
+                uptime_human = f"{days}d {hours}h {mins}m"
+            elif hours > 0:
+                uptime_human = f"{hours} hours, {mins} mins"
+            else:
+                uptime_human = f"{max(1, mins)} mins"
+        except (OSError, ValueError):
+            pass
+    return os_pretty, uptime_human
+
+
+def disk_metrics(path_obj):
+    try:
+        du = shutil.disk_usage(path_obj if path_obj.exists() else pathlib.Path("/"))
+        return {
+            "total": du.total,
+            "used": du.used,
+            "free": du.free,
+            "percent": round((du.used / du.total) * 100.0, 1) if du.total else 0.0,
+        }
+    except OSError:
+        return {"total": 0, "used": 0, "free": 0, "percent": 0.0}
+
+
+def system_metrics(bstatus, has_active_job):
+    smbd_running = pathlib.Path("/run/samba/smbd.pid").exists()
+    if not smbd_running and shutil.which("pgrep"):
+        smbd_running = (
+            subprocess.run(
+                ["pgrep", "-x", "smbd"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode
+            == 0
+        )
+    wg_up = pathlib.Path("/sys/class/net/wg0").exists()
+    cockpit_up = False
+    if not LAB and shutil.which("systemctl"):
+        cockpit_up = (
+            subprocess.run(
+                ["systemctl", "is-active", "--quiet", "cockpit.socket"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode
+            == 0
+        )
+    bk_ready = (
+        bstatus.get("local_initialized") or bstatus.get("drive_oauth_ready")
+        if LAB
+        else bstatus.get("production_configured")
+    )
+    services = [
+        {
+            "name": "Samba (SMB)",
+            "status": "Running" if smbd_running else "Stopped",
+            "tone": "ok" if smbd_running else "off",
+        },
+        {
+            "name": "WireGuard (VPN)",
+            "status": (
+                "Running" if wg_up else ("Lab Bypass" if LAB else "Stopped")
+            ),
+            "tone": "ok" if wg_up else ("info" if LAB else "warn"),
+        },
+        {
+            "name": "Restic (Backup)",
+            "status": (
+                "Running"
+                if has_active_job
+                else ("Ready" if bk_ready else "Standby")
+            ),
+            "tone": "ok" if (has_active_job or bk_ready) else "warn",
+        },
+        {
+            "name": "Cockpit",
+            "status": (
+                "Running" if cockpit_up else ("Host Only" if LAB else "Stopped")
+            ),
+            "tone": "ok" if cockpit_up else ("info" if LAB else "warn"),
+        },
+        {
+            "name": "Web Portal",
+            "status": "Running",
+            "tone": "ok",
+        },
+    ]
+
+    os_pretty, uptime_human = read_os_and_uptime()
+    smb_brief = ""
+    if shutil.which("smbstatus"):
+        smb_brief = run(["smbstatus", "-b"], check=False).strip()
+
+    pool_label = "storage (Docker Volume)" if LAB else "storage (ZFS)"
+    if not LAB and shutil.which("zpool"):
+        zp = run(["zpool", "list", "-H", "-o", "name,health"], check=False).strip()
+        if zp:
+            pool_label = zp.splitlines()[0].replace("\t", " · ")
+
+    return {
+        "hostname": socket.gethostname(),
+        "os_pretty": os_pretty,
+        "uptime_human": uptime_human,
+        "environment": "lab" if LAB else "production",
+        "smbd_running": smbd_running,
+        "cpu_percent": sample_cpu_percent(),
+        "cpu_cores": os.cpu_count() or 1,
+        "ram": read_ram_usage(),
+        "root_disk": disk_metrics(pathlib.Path("/")),
+        "disk": disk_metrics(PROJECTS_DIR),
+        "pool_label": pool_label,
+        "services": services,
+        "smb_brief": smb_brief[-3000:],
+    }
+
+
+def production_disks():
+    if LAB:
+        return []
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "disk_tool", opslib.ROOT / "scripts/storage.py"
+        )
+        disk = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(disk)
+        items = []
+        for d in disk.inventory():
+            if disk.eligible(d) and disk.ids(d):
+                items.append(
+                    {
+                        "serial": str(d["serial"]),
+                        "label": f"{d.get('model')} | {d.get('size')} bytes | {d.get('serial')}",
+                    }
+                )
+        return items
+    except Exception:
+        return []
+
+
+def _format_age(epoch_sec):
+    if not epoch_sec:
+        return "Never"
+    delta = max(0, int(time.time()) - int(epoch_sec))
+    if delta < 60:
+        return f"{delta}s ago"
+    if delta < 3600:
+        return f"{delta // 60}m ago"
+    if delta < 86400:
+        return f"{delta // 3600}h ago"
+    return f"{delta // 86400}d ago"
+
+
+def vpn_telemetry():
+    wg_up = pathlib.Path("/sys/class/net/wg0").exists()
+    lab_vpn = os.getenv("LAB_VPN_ENABLED") == "1"
+    enabled = wg_up or lab_vpn or (not LAB)
+    wg_conf = pathlib.Path("/etc/wireguard/wg0.conf")
+    active_file = pathlib.Path("/etc/wireguard/active_client")
+    active_peer = "lab-client"
+    if active_file.is_file():
+        try:
+            active_peer = active_file.read_text().strip() or "lab-client"
+        except OSError:
+            pass
+
+    named_by_pub = {}
+    used_octets = {1}
+    if wg_conf.is_file():
+        try:
+            cur_name = None
+            cur_pub = None
+            cur_ip = None
+            for raw in wg_conf.read_text(errors="ignore").splitlines():
+                ln = raw.strip()
+                if ln.startswith("# BEGIN "):
+                    cur_name = ln[len("# BEGIN ") :].strip()
+                    cur_pub, cur_ip = None, None
+                elif ln.startswith("# END "):
+                    if cur_name and cur_pub:
+                        named_by_pub[cur_pub] = (cur_name, cur_ip or "")
+                    cur_name = None
+                elif ln.startswith("PublicKey"):
+                    cur_pub = ln.partition("=")[2].strip()
+                elif ln.startswith("AllowedIPs"):
+                    cur_ip = ln.partition("=")[2].strip()
+                    m = re.search(r"10\.10\.10\.([0-9]+)", cur_ip)
+                    if m:
+                        used_octets.add(int(m.group(1)))
+        except OSError:
+            pass
+
+    server_pub = ""
+    listen_port = 51820
+    live_by_pub = {}
+    if wg_up and shutil.which("wg"):
+        dump = run(["wg", "show", "wg0", "dump"], check=False).splitlines()
+        if dump:
+            head = dump[0].split("\t")
+            if len(head) >= 3:
+                server_pub = head[1]
+                if head[2].isdigit():
+                    listen_port = int(head[2])
+            for row in dump[1:]:
+                cols = row.split("\t")
+                if len(cols) >= 8:
+                    pub = cols[0]
+                    hs = int(cols[4]) if cols[4].isdigit() else 0
+                    rx = int(cols[5]) if cols[5].isdigit() else 0
+                    tx = int(cols[6]) if cols[6].isdigit() else 0
+                    live_by_pub[pub] = {
+                        "endpoint": "" if cols[2] == "(none)" else cols[2],
+                        "allowed_ips": cols[3],
+                        "handshake_ts": hs,
+                        "handshake_age": _format_age(hs),
+                        "connected": hs > 0 and (int(time.time()) - hs) < 180,
+                        "rx_bytes": rx,
+                        "tx_bytes": tx,
+                    }
+                    m = re.search(r"10\.10\.10\.([0-9]+)", cols[3])
+                    if m:
+                        used_octets.add(int(m.group(1)))
+
+    all_pubs = list(dict.fromkeys([*named_by_pub.keys(), *live_by_pub.keys()]))
+    peers = []
+    for pub in all_pubs:
+        name, conf_ip = named_by_pub.get(pub, (pub[:10], ""))
+        live = live_by_pub.get(pub, {})
+        peers.append(
+            {
+                "name": name,
+                "public_key": pub,
+                "allowed_ips": live.get("allowed_ips") or conf_ip,
+                "endpoint": live.get("endpoint", ""),
+                "handshake_age": live.get("handshake_age", "Never"),
+                "connected": bool(live.get("connected")),
+                "rx_bytes": live.get("rx_bytes", 0),
+                "tx_bytes": live.get("tx_bytes", 0),
+                "active_in_lab": LAB and name == active_peer,
+                "has_conf": LAB
+                and pathlib.Path(f"/etc/wireguard/clients/{name}.conf").is_file(),
+            }
+        )
+
+    next_octet = next((n for n in range(2, 255) if n not in used_octets), 2)
+    return {
+        "enabled": enabled,
+        "interface_up": wg_up,
+        "server_ip": "10.10.10.1/24",
+        "listen_port": listen_port,
+        "public_key": server_pub,
+        "peers": peers,
+        "connected_count": sum(1 for p in peers if p["connected"]),
+        "next_octet": next_octet,
+        "default_endpoint": "127.0.0.1" if LAB else "",
+    }
+
+
+def read_lab_vpn_config(peer_name):
+    if not LAB:
+        raise ValueError("Client private keys are console-only on production hosts")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", peer_name or ""):
+        raise ValueError("Invalid peer name")
+    conf_file = pathlib.Path("/etc/wireguard/clients") / f"{peer_name}.conf"
+    if not conf_file.is_file():
+        raise ValueError(f"Configuration for '{peer_name}' not found")
+    return conf_file.read_text(encoding="utf-8")
+
+
+def build_state_payload():
+    db = state()
+    projects = list(db["projects"])
+    users_list = []
+    for uname in sorted(db["users"]):
+        uobj = db["users"][uname]
+        perms = {p: compute_mode(uobj, p) for p in projects}
+        users_list.append(
+            {
+                "username": uname,
+                "roles": list(uobj.get("roles") or []),
+                "projects": list(uobj.get("projects") or []),
+                "disabled": bool(uobj.get("disabled")),
+                "permissions": perms,
+                "rw_count": sum(1 for v in perms.values() if v == "rw"),
+                "ro_count": sum(1 for v in perms.values() if v == "ro"),
+            }
+        )
+    project_cards = [share_summary(p, db["users"]) for p in projects]
+    job_items = [j for _, j in opslib.jobs()]
+    has_active_job = any(j["status"] in ("Queued", "Running") for j in job_items)
+    bstatus = opslib.repo_status()
+    local_snaps = []
+    if LAB and bstatus.get("local_initialized") and not has_active_job:
+        try:
+            local_snaps = opslib.snapshots_list("local", force=False)
+        except Exception:
+            local_snaps = []
+    return {
+        "csrf": CSRF,
+        "lab": LAB,
+        "roles_catalog": ROLES,
+        "rbac_reference": ROLE_POLICY_REFERENCE,
+        "system": system_metrics(bstatus, has_active_job),
+        "vpn": vpn_telemetry(),
+        "users": users_list,
+        "projects": project_cards,
+        "next_prj": next_suggested_prj(projects),
+        "backup": {
+            "status": bstatus,
+            "local_snapshots": local_snaps,
+            "restores": opslib.list_restores(),
+        },
+        "jobs": job_items,
+        "has_active_job": has_active_job,
+        "audit_log": read_audit_tail(40),
+        "eligible_disks": production_disks(),
+    }
+
+
+def normalize_project_code(raw):
+    val = (raw or "").strip().upper()
+    if not val:
+        raise ValueError("Enter a project ID (e.g. PRJ001, FINANCE, or LIBRARY)")
+    if val.isdigit() and 1 <= int(val) <= 99999999:
+        return f"PRJ{int(val):03d}"
+    return val
+
+
+def validate_password_strength(pw):
+    if not 12 <= len(pw) <= 128 or any(ord(c) < 32 for c in pw):
+        raise ValueError("SMB password must be 12–128 printable characters")
+
+
+def execute(f):
+    action = f.get("action", [""])[0]
+    lab_vpn_mode = LAB and (
+        os.getenv("LAB_VPN_ENABLED") == "1"
+        or pathlib.Path("/sys/class/net/wg0").exists()
+    )
+    if lab_vpn_mode and action in (
+        "vpn-up",
+        "vpn-add",
+        "vpn-revoke",
+        "vpn-activate-client",
+        "vpn-status",
+    ):
+        return execute_lab_vpn(action, f)
+    if action in opslib.ACTIONS:
+        res = opslib.submit(action, f)
+        append_audit(f"{action} -> queued job {res['job_id']}")
+        return res
+    admin = load_admin_module()
+    admin.D.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (admin.D / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(
+                "Storage admin lock is busy (another CLI or portal action is running)"
+            ) from exc
+        admin.db = state()
+        if (
+            not LAB
+            and admin.out(
+                "zfs", "get", "-H", "-o", "value", "mounted", "storage/projects"
+            )
+            != "yes"
+        ):
+            raise ValueError("ZFS dataset storage/projects is not mounted")
+        return execute_locked(f, admin)
+
+
+def execute_locked(f, admin):
+    def one(k):
+        vals = f.get(k, [""])
+        return vals[0] if vals else ""
+
+    def many(k):
+        vals = f.get(k, [])
+        if isinstance(vals, str):
+            return [vals] if vals else []
+        return [str(v) for v in vals if str(v) != ""]
+
+    action = one("action")
+    db = admin.db
+    users = sorted(db["users"])
+    projects = list(db["projects"])
+    user = one("user").strip()
+
+    def ensure_subset(items, allowed, label, allow_empty=False):
+        deduped = list(dict.fromkeys(items))
+        if not deduped and not allow_empty:
+            raise ValueError(f"Select at least one {label}")
+        invalid = [x for x in deduped if x not in allowed]
+        if invalid:
+            raise ValueError(f"Invalid {label}: {', '.join(invalid)}")
+        return deduped
+
+    if action in ("user", "create-user"):
+        pw = one("password")
+        if not admin.valid_username(user):
+            raise ValueError(
+                "Invalid username (use lowercase letters, digits, underscore; start with a-z, max 24 chars)"
+            )
+        if user in db["users"] or admin.user_exists(user):
+            raise ValueError(f"User '{user}' already exists")
+        validate_password_strength(pw)
+        selected_roles = ensure_subset(
+            many("values") or many("roles"), ROLES, "role", allow_empty=False
+        )
+        selected_projects = ensure_subset(
+            many("projects"), projects, "project", allow_empty=True
+        )
+        if admin.local:
+            PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+        admin.call("useradd", "-M", "-s", "/usr/sbin/nologin", user)
+        try:
+            run(["smbpasswd", "-s", "-a", user], pw + "\n" + pw + "\n")
+        except Exception:
+            subprocess.run(
+                ["userdel", user],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            raise
+        admin.db["users"][user] = {
+            "roles": selected_roles,
+            "projects": selected_projects,
+        }
+        admin.save()
+        admin.sync()
+        append_audit(
+            f"Created user '{user}' roles={selected_roles} projects={selected_projects}"
+        )
+        return {"message": f"User '{user}' created and synced with Samba."}
+
+    if action == "update-user":
+        if user not in db["users"]:
+            raise ValueError(f"Unknown user '{user}'")
+        selected_roles = ensure_subset(
+            many("roles") or many("values"), ROLES, "role", allow_empty=False
+        )
+        selected_projects = ensure_subset(
+            many("projects"), projects, "project", allow_empty=True
+        )
+        admin.db["users"][user]["roles"] = selected_roles
+        admin.db["users"][user]["projects"] = selected_projects
+        admin.save()
+        admin.sync()
+        append_audit(
+            f"Updated access for '{user}' roles={selected_roles} projects={selected_projects}"
+        )
+        return {"message": f"Updated roles and project access for '{user}'."}
+
+    if action == "password":
+        pw = one("password")
+        if user not in db["users"]:
+            raise ValueError(f"Unknown user '{user}'")
+        validate_password_strength(pw)
+        run(["smbpasswd", "-s", user], pw + "\n" + pw + "\n")
+        if db["users"][user].get("disabled"):
+            subprocess.run(
+                ["smbpasswd", "-d", user],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        append_audit(f"Reset SMB password for '{user}'")
+        return {"message": f"SMB password updated for '{user}'."}
+
+    if action == "project":
+        p = normalize_project_code(one("project"))
+        if not admin.valid_project_id(p):
+            raise ValueError(
+                "Invalid project ID (use PRJ001..PRJ99999999, FINANCE, or LIBRARY)"
+            )
+        if p in projects or (admin.B / p).exists():
+            raise ValueError(f"Project share '{p}' already exists")
+        rw, ro = admin.gs(p)
+        admin.group(rw)
+        admin.group(ro)
+        if admin.local:
+            (admin.B / p).mkdir(parents=True)
+        else:
+            admin.call(
+                "zfs",
+                "create",
+                "-o",
+                "acltype=posixacl",
+                "-o",
+                "xattr=sa",
+                "storage/projects/" + p,
+            )
+        admin.apply_project_acl(p)
+        admin.db["projects"].append(p)
+        admin.save()
+        admin.sync()
+        append_audit(f"Created project share '{p}'")
+        return {"message": f"Share '{p}' created with POSIX ACLs and SMB3 config."}
+
+    if action in ("roles", "projects", "status"):
+        if user not in users:
+            raise ValueError(f"Unknown user '{user}'")
+        change = one("change")
+        if action == "status":
+            if change not in ("Disable", "Enable"):
+                raise ValueError("Invalid status action (choose Disable or Enable)")
+            on = change == "Disable"
+            admin.call("smbpasswd", "-d" if on else "-e", user)
+            admin.db["users"][user]["disabled"] = on
+            admin.save()
+            admin.sync()
+            if on:
+                subprocess.run(
+                    ["pkill", "-u", user, "smbd"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+            append_audit(f"{change}d user '{user}'")
+            state_word = (
+                "disabled (active SMB sessions closed)" if on else "re-enabled"
+            )
+            return {"message": f"User '{user}' {state_word}."}
+        if change not in ("Add", "Remove"):
+            raise ValueError("Invalid change mode (choose Add or Remove)")
+        allowed = ROLES if action == "roles" else projects
+        chosen = ensure_subset(many("values"), allowed, action[:-1], allow_empty=False)
+        if action == "roles" and change == "Remove":
+            remaining = [r for r in db["users"][user]["roles"] if r not in chosen]
+            if not remaining:
+                raise ValueError(
+                    "User must retain at least one role (use Disable to suspend access)"
+                )
+        cur = admin.db["users"][user][action]
+        for v in chosen:
+            if change == "Add" and v not in cur:
+                cur.append(v)
+            if change == "Remove" and v in cur:
+                cur.remove(v)
+        admin.save()
+        admin.sync()
+        append_audit(f"{change} {action} {chosen} for '{user}'")
+        return {"message": f"Updated {action} for '{user}'."}
+
+    if action == "reconcile":
+        admin.sync()
+        append_audit("Reconciled POSIX groups, ACLs, and smb.conf")
+        return {
+            "message": "Reconciled Linux groups, POSIX ACLs, and Samba configuration."
+        }
+
+    if action == "permissions":
+        matrix = {
+            u: {p: admin.mode(x, p) for p in projects}
+            for u, x in sorted(db["users"].items())
+        }
+        return {
+            "message": "Computed effective RBAC permission matrix.",
+            "output": json.dumps(matrix, indent=2),
+        }
+
+    if action == "health":
+        df_out = run(["df", "-h", str(PROJECTS_DIR)], check=False)
+        smb_out = (
+            run(["smbstatus"], check=False)
+            if shutil.which("smbstatus")
+            else "smbstatus unavailable"
+        )
+        combined = f"=== Disk Usage (/storage/projects) ===\n{df_out}\n=== Samba SMB Status ===\n{smb_out}"
+        return {
+            "message": "Collected live system health diagnostics.",
+            "output": combined,
+        }
+
+    if action == "backup" and not LAB:
+        out = run(["systemctl", "start", "--no-block", "storage-backup.service"])
+        append_audit("Triggered storage-backup.service")
+        return {"message": "Production backup service triggered.", "output": out}
+
+    if action == "backup-status" and not LAB:
+        out = run(
+            ["journalctl", "-u", "storage-backup.service", "-n", "40", "--no-pager"],
+            check=False,
+        )
+        return {"message": "Fetched storage-backup.service logs.", "output": out}
+
+    raise ValueError(f"Unsupported operation '{action}'")
+
+
+def execute_lab_vpn(action, f):
+    def one(k):
+        vals = f.get(k, [""])
+        return vals[0].strip() if vals else ""
+
+    if action == "vpn-up":
+        out = run(["/usr/local/sbin/lab-vpn", "up"])
+        append_audit("Started Docker Lab WireGuard interface wg0")
+        return {"message": "WireGuard wg0 (10.10.10.1/24) is active.", "output": out}
+    if action == "vpn-status":
+        out = run(["/usr/local/sbin/lab-vpn", "status"])
+        return {"message": "Collected live WireGuard status.", "output": out}
+    if action == "vpn-add":
+        name = one("peer")
+        octet = one("octet")
+        host = one("hostname") or "127.0.0.1"
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name):
+            raise ValueError("Invalid peer name (letters, digits, _ or -)")
+        if not octet.isdecimal() or not 2 <= int(octet) <= 254:
+            raise ValueError("Tunnel IP octet must be between 2 and 254")
+        if not re.fullmatch(r"[a-zA-Z0-9.-]{1,128}", host):
+            raise ValueError("Invalid endpoint hostname or IP")
+        out = run(["/usr/local/sbin/lab-vpn", "add", name, octet, host])
+        append_audit(f"Added WireGuard peer '{name}' (10.10.10.{int(octet)}/32)")
+        return {"message": out.strip() or f"Added VPN peer '{name}'."}
+    if action == "vpn-revoke":
+        name = one("peer")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name):
+            raise ValueError("Invalid peer name")
+        if one("confirm") != "REVOKE":
+            raise ValueError("Type REVOKE to confirm peer removal")
+        out = run(["/usr/local/sbin/lab-vpn", "revoke", name])
+        append_audit(f"Revoked WireGuard peer '{name}'")
+        return {"message": out.strip() or f"Revoked VPN peer '{name}'."}
+    if action == "vpn-activate-client":
+        name = one("peer")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name):
+            raise ValueError("Invalid peer name")
+        conf = pathlib.Path(f"/etc/wireguard/clients/{name}.conf")
+        if not conf.is_file():
+            raise ValueError(f"Peer '{name}' config not found")
+        pathlib.Path("/etc/wireguard/active_client").write_text(name + "\n")
+        append_audit(f"Switched Docker vpn-client container to peer '{name}'")
+        return {
+            "message": f"Switched vpn-client container to '{name}' (handshaking within 2s)."
+        }
+    raise ValueError(f"Unsupported VPN action '{action}'")
+
 
 def esc(value):
     return html.escape(str(value), quote=True)
 
-def select(name, values, multiple=False):
-    return '<select name="'+name+'" '+('multiple size="5"' if multiple else '')+' required>'+''.join(
-        '<option value="'+esc(v)+'">'+esc(v)+'</option>' for v in values)+'</select>'
 
-def form(action, fields, label):
-    return '<form method="post"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="action" value="'+action+'">'+fields+'<button>'+label+'</button></form>'
+def page(message="", is_error=False):
+    payload = build_state_payload()
+    boot_json = json.dumps(payload).replace("</", "<\\/")
+    banner_html = (
+        f'<div class="banner {"error" if is_error else ""}">{esc(message)}</div>'
+        if message
+        else ""
+    )
+    noscript_rows = "".join(
+        f"<tr><td>{esc(u['username'])}</td><td>{esc(', '.join(u['roles']))}</td><td>{esc(', '.join(u['projects']))}</td><td>{'Disabled' if u['disabled'] else 'Active'}</td></tr>"
+        for u in payload["users"]
+    )
+    noscript_html = (
+        f'<noscript><div class="card" style="margin-bottom:16px">'
+        f"<h2>JavaScript Disabled — Form Fallback</h2>"
+        f"<table><tr><th>User</th><th>Roles</th><th>Projects</th><th>Status</th></tr>{noscript_rows}</table>"
+        f'<form method="post" style="margin-top:12px"><input type="hidden" name="csrf" value="{CSRF}">'
+        f'<input type="hidden" name="action" value="project"><input name="project" placeholder="PRJ001" required>'
+        f'<button type="submit" class="btn">Create Share</button></form></div></noscript>'
+    )
+    template = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    return (
+        template.replace("{{SERVER_BANNER}}", banner_html)
+        .replace("{{NOSCRIPT_FALLBACK}}", noscript_html)
+        .replace("{{BOOT_JSON}}", boot_json)
+    )
 
-def page(message=""):
-    db=state()
-    users=sorted(db["users"])
-    projects=db["projects"]
-    rows=''.join('<tr><td>'+esc(u)+'</td><td>'+esc(", ".join(x["roles"]))+'</td><td>'+esc(", ".join(x["projects"]))+'</td><td>'+('Disabled' if x.get("disabled") else 'Active')+'</td></tr>' for u,x in sorted(db["users"].items()))
-    edit=''
-    if users:
-        edit=form("roles",select("user",users)+select("values",ROLES,True)+select("change",["Add","Remove"]),"Update roles")
-        if projects:
-            edit+=form("projects",select("user",users)+select("values",projects,True)+select("change",["Add","Remove"]),"Update projects")
-        edit+=form("status",select("user",users)+select("change",["Disable","Enable"]),"Update status")
-    if users:
-        edit+=form("password",select("user",users)+'<input type="password" name="password" placeholder="New password" required>',"Reset password")
-    ops=form("health","","System health")+form("permissions","","Effective permissions")
-    if not LAB:
-        ops+=form("backup","","Start backup")+form("backup-status","","Backup status")
-    else:
-        ops+='<p>Google OAuth: connect using Docker Lab menu 9; backup and restore below.</p>'
-    target=select("target",["local","drive"]) if LAB else ""
-    backup=form("snapshots",target,"List snapshots")+form("check",target,"Check repository")+form("restore",target+'<input name="snapshot" placeholder="Snapshot ID or latest" required><input name="confirm" placeholder="Type RESTORE" required>',"Restore to staging")
-    if LAB:
-        backup+=form("lab-init",target+'<input name="confirm" placeholder="Type INIT" required>',"Initialize lab repository")+form("lab-backup",target,"Backup now")
-    backup+=form("drive-check","","Google Drive connection / quota")
-    setup='<p>Initial disk selection, firewall, Google OAuth and UPS configuration remain in setup.sh on the trusted console.</p>'
-    vpn='<p>VPN provisioning requires a real Ubuntu host.</p>'
-    if not LAB:
-        setup='<p>Run steps in order on a dedicated server. Wait for each job to complete.</p>'+form("packages","","1. Install packages")
-        try:
-            spec=importlib.util.spec_from_file_location("disk_tool",opslib.ROOT/"scripts/storage.py")
-            disk=importlib.util.module_from_spec(spec);spec.loader.exec_module(disk)
-            options=[]
-            for d in disk.inventory():
-                if disk.eligible(d) and disk.ids(d):
-                    options.append('<option value="'+esc(d["serial"])+'">'+esc(str(d["model"])+" | "+str(d["size"])+" bytes | "+d["serial"])+'</option>')
-            setup+=form("disk-create",select("kind",["mirror","raidz1","archive"])+'<select name="disk" multiple required>'+''.join(options)+'</select><input name="confirm" placeholder="ERASE-storage or ERASE-archive" required>',"2. Create pool")
-        except Exception:
-            setup+='<p>Disk selection unavailable; install packages first.</p>'
-        setup+=form("firewall",'<input name="lan" placeholder="LAN CIDR" required><input name="admin" placeholder="Admin CIDR" required><input name="confirm" placeholder="Type APPLY" required>',"3. Firewall")
-        setup+=form("samba","","4. Samba")+form("duckdns",'<input name="domain" placeholder="DuckDNS subdomain" required><input name="token" type="password" placeholder="Token" required>',"5. DuckDNS")+form("vpn-init","","6. WireGuard")+form("snapshot-setup","","7. Snapshots")
-        setup+=form("drive-setup",'<input name="remote" placeholder="Existing rclone remote" required><input name="confirm" placeholder="Type INIT" required>',"8. Configure backup")
-        setup+=form("cockpit","","9. Cockpit")+form("monitor-setup","","10. Monitoring")+form("desktop","","11. Desktop")+form("ups",'<input name="confirm" placeholder="Type USB" required><input name="shutdown" placeholder="ENABLE or skip">',"12. UPS")
-        setup+=form("inventory","","Disk inventory")+form("verify","","Verify configuration")
-        vpn=form("vpn-status","","Peer status")+form("vpn-add",'<input name="peer" placeholder="Client name" required><input name="octet" type="number" min="2" max="254" required><input name="hostname" placeholder="name.duckdns.org" required>',"Add peer")+form("vpn-revoke",'<input name="peer" placeholder="Client name" required><input name="confirm" placeholder="Type REVOKE" required>',"Revoke peer")
-        ops+=form("archive",'<input name="project" placeholder="PRJ001" required><input name="confirm" placeholder="Type COPY (project offline)" required>',"Copy to archive")
-    jobrows=''.join('<details><summary>'+esc(k+" | "+j["action"]+" | "+j["status"]+" | "+j["time"])+'</summary><pre>'+esc(j["output"])+'</pre></details>' for k,j in opslib.jobs())
-    extra='<section id="setup"><h2>Setup</h2>'+setup+'</section><section id="vpn"><h2>VPN</h2>'+vpn+'</section><section id="backup"><h2>Backup & Restore</h2>'+backup+'</section><section id="jobs"><h2>Jobs</h2><a href="/#jobs">Refresh jobs</a>'+jobrows+'</section>'
-    return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Storage Portal</title><style>
-    *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172334;font:15px system-ui}header{background:#15263c;color:white;padding:22px 5%}main{max-width:1150px;margin:auto;padding:24px}nav a{color:#dbeafe;margin-right:18px}section{background:white;border:1px solid #dce4ed;border-radius:12px;padding:22px;margin-bottom:18px}h2{margin-top:0}form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}input,select,button{font:inherit;padding:10px;border:1px solid #b8c5d4;border-radius:6px}button{background:#145b9c;color:white;cursor:pointer}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #e2e8f0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eaf0f6;padding:14px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}</style></head><body><header><h1>Storage Management</h1><nav><a href="#users">Users</a><a href="#projects">Projects</a><a href="#operations">Operations</a><a href="#setup">Setup</a><a href="#vpn">VPN</a><a href="#backup">Backup</a><a href="#jobs">Jobs</a></nav></header><main>"""+(
-    '<section><h2>Result</h2><pre>'+esc(message)+'</pre></section>' if message else '')+'<div class="cards"><section><h2>'+str(len(users))+' Users</h2></section><section><h2>'+str(len(projects))+' Projects</h2></section><section><h2>'+('Docker Lab' if LAB else 'Production')+'</h2></section></div><section id="users"><h2>Users & roles</h2><table><tr><th>User</th><th>Roles</th><th>Projects</th><th>Status</th></tr>'+rows+'</table>'+form("user",'<input name="user" placeholder="Username" required><input name="password" type="password" placeholder="SMB password" required>'+select("values",ROLES,True),"Create user")+edit+'</section><section id="projects"><h2>Projects</h2><p>'+esc(", ".join(projects))+'</p>'+form("project",'<input name="project" placeholder="PRJ001" required>',"Create project")+'</section><section id="operations"><h2>Operations</h2>'+ops+'</section>'+extra+'</main></body></html>'
 
-def execute(f):
-    action=f.get("action",[""])[0]
-    if action in opslib.ACTIONS:
-        return opslib.submit(action,f)
-    loader = importlib.machinery.SourceFileLoader('storage_admin', '/usr/local/sbin/storage-admin')
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    admin = importlib.util.module_from_spec(spec)
-    loader.exec_module(admin)
-    with (admin.D / 'lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        admin.db = state()
-        if not LAB and admin.out('zfs','get','-H','-o','value','mounted','storage/projects') != 'yes':
-            raise ValueError('Storage not mounted')
-        return execute_locked(f, admin)
+def parse_json_or_form(content_type, raw_bytes):
+    text = raw_bytes.decode("utf-8")
+    if "application/json" in (content_type or ""):
+        obj = json.loads(text)
+        if not isinstance(obj, dict):
+            raise ValueError("JSON body must be an object")
+        normalized = {}
+        for k, v in obj.items():
+            if isinstance(v, list):
+                normalized[k] = [str(item) for item in v]
+            elif v is None:
+                normalized[k] = [""]
+            else:
+                normalized[k] = [str(v)]
+        return normalized
+    return parse_qs(text, keep_blank_values=False)
 
-def execute_locked(f, admin):
-    def one(k):
-        return f.get(k, [""])[0]
-    action=one("action")
-    db=state()
-    users=sorted(db["users"])
-    projects=db["projects"]
-    user=one("user")
-    def indices(values, allowed):
-        if not values or any(v not in allowed for v in values):
-            raise ValueError("Invalid selection")
-        return ",".join(str(allowed.index(v)+1) for v in dict.fromkeys(values))
-    lines=[]
-    if action=="user":
-        pw=one("password")
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,23}",user) or user in users or not 12<=len(pw)<=128 or any(ord(c)<32 for c in pw):
-            raise ValueError("Invalid username or password (12–128 characters)")
-        values=f.get("values",[])
-        indices(values,ROLES)
-        admin.call("useradd","-M","-s","/usr/sbin/nologin",user)
-        try:
-            run(["smbpasswd","-s","-a",user],pw+"\n"+pw+"\n")
-        except Exception:
-            admin.call("userdel",user)
-            raise
-        admin.db["users"][user]={"roles":list(dict.fromkeys(values)),"projects":[]}
-        admin.save()
-        admin.sync()
-        return "User created."
-    elif action=="password":
-        pw=one("password")
-        if user not in users or not 12<=len(pw)<=128 or any(ord(c)<32 for c in pw):
-            raise ValueError("Invalid user or password")
-        run(["smbpasswd","-s",user],pw+"\n"+pw+"\n")
-        return "Password reset."
-    elif action=="project":
-        p=one("project").upper()
-        if not re.fullmatch(r"PRJ[0-9]{3,8}|FINANCE|LIBRARY",p) or p in projects:
-            raise ValueError("Invalid or existing project")
-        lines=["3",p,"0"]
-    elif action in ("roles","projects","status"):
-        if user not in users: raise ValueError("Unknown user")
-        idx=str(users.index(user)+1)
-        change=one("change")
-        if action=="status":
-            if change not in ("Disable","Enable"): raise ValueError("Invalid status")
-            lines=["8" if change=="Disable" else "9",idx,"0"]
-        else:
-            if change not in ("Add","Remove"): raise ValueError("Invalid change")
-            lines=["4" if action=="roles" else "5",idx,indices(f.get("values",[]),ROLES if action=="roles" else projects),"1" if change=="Add" else "2","0"]
-    elif action=="permissions": lines=["6","0"]
-    elif action=="health": return run(["df","-h","/storage/projects"])+run(["smbstatus"])
-    elif action=="backup" and not LAB: return run(["systemctl","start","--no-block","storage-backup.service"])+"Backup requested."
-    elif action=="backup-status" and not LAB: return run(["journalctl","-u","storage-backup.service","-n","30","--no-pager"])
-    else: raise ValueError("Unsupported operation")
-    if action=="permissions":
-        return json.dumps({u:{p:admin.mode(x,p) for p in projects} for u,x in db["users"].items()},indent=2)
-    with patch("builtins.input",side_effect=lines[1:-1]):
-        if action=="project": admin.project()
-        elif action=="roles": admin.edit("roles",ROLES)
-        elif action=="projects": admin.edit("projects",projects)
-        elif action=="status": admin.disable(change=="Disable")
-    return "Operation completed."
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self,*args): pass
-    def authorized(self):
-        expected="Basic "+base64.b64encode(("admin:"+PASSWORD).encode()).decode()
-        return hmac.compare_digest(self.headers.get("Authorization",""),expected)
-    def respond(self, body, status=200):
-        self.send_response(status)
-        self.send_header("Content-Type","text/html; charset=utf-8")
-        self.send_header("Cache-Control","no-store")
-        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
-        self.send_header("X-Content-Type-Options","nosniff")
-        if status==401: self.send_header("WWW-Authenticate",'Basic realm="Storage Portal"')
-        self.end_headers()
-        self.wfile.write(body.encode())
-    def allowed(self):
-        if self.headers.get("Host") not in ("localhost:8080","127.0.0.1:8080"):
-            self.respond("Invalid host",403); return False
-        if not self.authorized(): self.respond("Authentication required",401); return False
-        return True
-    def do_GET(self):
-        if self.allowed(): self.respond(page())
-    def do_POST(self):
-        if not self.allowed(): return
-        try:
-            n=int(self.headers.get("Content-Length","0"))
-            if not 0<n<=16384: raise ValueError("Invalid request size")
-            f=parse_qs(self.rfile.read(n).decode())
-            if not hmac.compare_digest(f.get("csrf",[""])[0],CSRF): self.respond("Invalid CSRF",403); return
-            self.respond(page(execute(f)))
-        except Exception as e:
-            self.respond(page("Operation failed. Check input and server logs."),400)
+    def log_message(self, *args):
+        pass
 
-if __name__=="__main__":
-    ThreadingHTTPServer(("0.0.0.0" if LAB else "127.0.0.1",8080),Handler).serve_forever()
+    def authorized(self):
+        pw = get_password()
+        if len(pw) < 16:
+            return False
+        expected = "Basic " + base64.b64encode(("admin:" + pw).encode()).decode()
+        return hmac.compare_digest(self.headers.get("Authorization", ""), expected)
+
+    def _security_headers(self, content_type, status):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; img-src 'self' data:; form-action 'self'; "
+            "frame-ancestors 'none'; base-uri 'none'",
+        )
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if status == 401:
+            self.send_header("WWW-Authenticate", 'Basic realm="Storage Portal"')
+        self.end_headers()
+
+    def respond_bytes(self, content_type, raw_bytes, status=200):
+        self._security_headers(content_type, status)
+        self.wfile.write(raw_bytes)
+
+    def respond_html(self, body, status=200):
+        self.respond_bytes("text/html; charset=utf-8", body.encode("utf-8"), status)
+
+    def respond_json(self, payload, status=200):
+        self.respond_bytes(
+            "application/json; charset=utf-8",
+            json.dumps(payload).encode("utf-8"),
+            status,
+        )
+
+    def allowed_hosts(self):
+        port = getattr(self.server, "server_port", PORT)
+        return {
+            f"localhost:{port}",
+            f"127.0.0.1:{port}",
+            "localhost:8080",
+            "127.0.0.1:8080",
+        }
+
+    def allowed(self, want_json=False):
+        if self.headers.get("Host") not in self.allowed_hosts():
+            if want_json:
+                self.respond_json({"ok": False, "error": "Invalid host header"}, 403)
+            else:
+                self.respond_html("Invalid host", 403)
+            return False
+        if not self.authorized():
+            if want_json:
+                self.respond_json(
+                    {"ok": False, "error": "Authentication required"}, 401
+                )
+            else:
+                self.respond_html("Authentication required", 401)
+            return False
+        return True
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        want_json = parsed.path.startswith("/api/")
+        if not self.allowed(want_json=want_json):
+            return
+        if parsed.path == "/":
+            self.respond_html(page())
+            return
+        if parsed.path.startswith("/static/"):
+            asset_name = parsed.path[len("/static/") :]
+            ctype = STATIC_ASSETS.get(asset_name)
+            asset_file = STATIC_DIR / asset_name
+            if ctype and asset_file.is_file():
+                self.respond_bytes(ctype, asset_file.read_bytes(), 200)
+            else:
+                self.respond_html("Not found", 404)
+            return
+        if parsed.path == "/api/state":
+            self.respond_json(build_state_payload())
+            return
+        if parsed.path == "/api/share":
+            qs = parse_qs(parsed.query)
+            name = qs.get("name", [""])[0]
+            sub = qs.get("path", [""])[0]
+            try:
+                self.respond_json(
+                    {"ok": True, "share": inspect_share_details(name, sub)}
+                )
+            except ValueError as exc:
+                self.respond_json({"ok": False, "error": str(exc)}, 400)
+            return
+        if parsed.path == "/api/vpn-config":
+            qs = parse_qs(parsed.query)
+            peer = qs.get("peer", [""])[0]
+            try:
+                self.respond_json(
+                    {"ok": True, "peer": peer, "config": read_lab_vpn_config(peer)}
+                )
+            except ValueError as exc:
+                self.respond_json({"ok": False, "error": str(exc)}, 400)
+            return
+        if parsed.path == "/api/snapshots":
+            qs = parse_qs(parsed.query)
+            target = qs.get("target", ["local"])[0]
+            try:
+                snaps = opslib.snapshots_list(target, force=True)
+                self.respond_json({"ok": True, "snapshots": snaps})
+            except Exception as exc:
+                self.respond_json({"ok": False, "error": str(exc)}, 400)
+            return
+        if want_json:
+            self.respond_json({"ok": False, "error": "Not found"}, 404)
+        else:
+            self.respond_html("Not found", 404)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        is_api = parsed.path == "/api/action"
+        if not self.allowed(want_json=is_api):
+            return
+        if parsed.path not in ("/", "/api/action"):
+            if is_api:
+                self.respond_json({"ok": False, "error": "Not found"}, 404)
+            else:
+                self.respond_html("Not found", 404)
+            return
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            if not 0 < n <= 32768:
+                raise ValueError("Invalid request body size")
+            raw = self.rfile.read(n)
+            fields = parse_json_or_form(self.headers.get("Content-Type", ""), raw)
+            token = self.headers.get("X-CSRF-Token") or fields.get("csrf", [""])[0]
+            if not hmac.compare_digest(token, CSRF):
+                if is_api:
+                    self.respond_json({"ok": False, "error": "Invalid CSRF token"}, 403)
+                else:
+                    self.respond_html("Invalid CSRF", 403)
+                return
+            result = execute(fields)
+            msg = (
+                result.get("message", "Operation completed.")
+                if isinstance(result, dict)
+                else str(result)
+            )
+            if is_api:
+                self.respond_json(
+                    {
+                        "ok": True,
+                        "message": msg,
+                        "result": result,
+                        "state": build_state_payload(),
+                    }
+                )
+            else:
+                extra = (
+                    "\n" + result["output"]
+                    if isinstance(result, dict) and result.get("output")
+                    else ""
+                )
+                self.respond_html(page(msg + extra, is_error=False))
+        except ValueError as exc:
+            if is_api:
+                self.respond_json({"ok": False, "error": str(exc)}, 400)
+            else:
+                self.respond_html(page(str(exc), is_error=True), 400)
+        except Exception:
+            err_msg = "Internal operation error. Verify service state and logs."
+            if is_api:
+                self.respond_json({"ok": False, "error": err_msg}, 500)
+            else:
+                self.respond_html(page(err_msg, is_error=True), 500)
+
+
+def main():
+    validate_startup()
+    bind_host = "0.0.0.0" if LAB else "127.0.0.1"
+    ThreadingHTTPServer((bind_host, PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

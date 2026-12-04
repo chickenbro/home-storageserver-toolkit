@@ -21,6 +21,8 @@ bash docker-lab/lab.sh
 | `9` | Backup / Google Drive / Restore (`lab-backup`) | Chọn `1` Local Docker Volume hoặc `2` Google Drive `storage-backup-lab` (tách biệt hoàn toàn khỏi `storage-backup` production) |
 | `10` | Kiểm thử backup tự động (`test-backup.sh`) | Kiểm thử Restic init, full/incremental backup, khôi phục nhiều phiên bản & file đã xóa, kiểm tra SHA-256 + POSIX ACL + recreate persistence |
 | `11` | Khởi động Lab Windows SMB `445` | Dùng `docker-lab/windows-compose.yaml` (`127.0.0.1:445:445`, Compose 2.24.4+) cho Windows Explorer khi cổng 445 trống |
+| `12` | Web Portal Admin (`http://localhost:8080`) | Dùng `docker-lab/portal-compose.yaml` (`127.0.0.1:8080:8080`), tự khởi chạy giao diện quản trị tương tác đầy đủ (`admin` + mật khẩu `>= 16` ký tự) |
+| `13` | Khởi động Lab kèm WireGuard VPN + Web Portal | Dùng `docker-lab/vpn-compose.yaml` (`CAP_NET_ADMIN`, không `privileged`, `wg0: 10.10.10.1/24` trên `127.0.0.1:51820/udp` + container `vpn-client` split-tunnel `10.10.10.1/32`) |
 | `0` | Thoát | Thoát menu |
 
 ## Chạy bộ kiểm thử tự động trực tiếp (CI / CLI)
@@ -29,6 +31,8 @@ bash docker-lab/lab.sh
 python3 -m unittest discover -s tests -v
 bash docker-lab/test.sh
 bash docker-lab/test-backup.sh
+bash docker-lab/test-portal.sh
+bash docker-lab/test-vpn.sh
 ```
 
 ## Backup Lab & Google Drive (`storage-backup-lab`)

@@ -2,6 +2,8 @@ services:
   storage:
     build:
       context: ..
+    environment:
+      PORTAL_PASSWORD: ${PORTAL_PASSWORD:-}
     volumes:
       - data:/storage/projects
       - state:/var/lib/toolkit

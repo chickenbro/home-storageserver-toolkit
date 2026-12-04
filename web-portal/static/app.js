@@ -1,0 +1,1863 @@
+(function () {
+  const bootEl = document.getElementById("initial-state");
+  if (!bootEl) return;
+
+  let S = JSON.parse(bootEl.textContent);
+  const VIEWS = {
+    dashboard: [
+      "Dashboard",
+      "System status, storage usage, and key services at a glance.",
+    ],
+    "guided-setup": [
+      "Guided Setup",
+      "Step-by-step server provisioning workflow for Ubuntu 24.04 LTS and Docker Lab.",
+    ],
+    "system-setup": [
+      "System Setup & RBAC Policy",
+      "Disk inventory, configuration verification, and canonical 7-role RBAC policy reference.",
+    ],
+    users: [
+      "Users & Projects",
+      "Manage SMB3 accounts, multi-role permissions, project assignments, and effective access.",
+    ],
+    shares: [
+      "Storage & Shares",
+      "Create and inspect standard project folders (PRJ*), FINANCE, and LIBRARY shares.",
+    ],
+    vpn: [
+      "VPN (WireGuard)",
+      "Split-tunnel WireGuard peer management (routes only 10.10.10.1/32 storage traffic).",
+    ],
+    backup: [
+      "Backup & Restore",
+      "Encrypted Restic repository initialization, backup execution, verification, and staged recovery.",
+    ],
+    snapshots: [
+      "Snapshots",
+      "Browse Restic backup points-in-time and trigger isolated staging restores.",
+    ],
+    health: [
+      "System Health",
+      "Live CPU, RAM, filesystem telemetry, active Samba SMB3 sessions, and ACL reconciliation.",
+    ],
+    logs: [
+      "Logs & Background Jobs",
+      "Monitor asynchronous operations and inspect /var/lib/toolkit/audit.log.",
+    ],
+    browser: [
+      "File Browser",
+      "Read-only share directory explorer and live POSIX ACL inspector.",
+    ],
+    cockpit: [
+      "Cockpit Host Console",
+      "Ubuntu 24.04 hardware and systemd administration interface integration.",
+    ],
+    "docker-lab": [
+      "Docker Lab Environment",
+      "Isolated Samba SMB3 & Restic container runtime details and client connection commands.",
+    ],
+  };
+
+  let activeView = (location.hash || "#dashboard").replace("#", "") || "dashboard";
+  if (!(activeView in VIEWS)) activeView = "dashboard";
+
+  let userSearch = "";
+  let userStatusFilter = "all";
+  let backupTarget = "local";
+  let lastHealthOutput = "";
+  let pollTimer = null;
+  let browserShare = "";
+  let browserSubpath = "";
+  let browserData = null;
+
+  const CHART_COLORS = ["#3b82f6", "#22c55e", "#f59e0b", "#8b5cf6", "#06b6d4", "#ec4899"];
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  function escHtml(v) {
+    const d = document.createElement("div");
+    d.textContent = v == null ? "" : String(v);
+    return d.innerHTML;
+  }
+
+  function fmtBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return n + " B";
+    const units = ["KB", "MB", "GB", "TB", "PB"];
+    let val = n;
+    let idx = -1;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx++;
+    }
+    return val.toFixed(val >= 10 || idx === 0 ? 1 : 1) + " " + units[idx];
+  }
+
+  function computeModeJS(roles, projects, disabled, projId) {
+    if (disabled) return "none";
+    if (roles.includes("Director")) return "rw";
+    if (projId === "FINANCE") return roles.includes("Accountant") ? "rw" : "none";
+    if (projId === "LIBRARY") {
+      return roles.some((r) => ["Designer", "Viewer", "Project Manager"].includes(r))
+        ? "ro"
+        : "none";
+    }
+    if (!projects.includes(projId)) return "none";
+    if (roles.some((r) => ["Designer", "Project Manager"].includes(r))) return "rw";
+    if (roles.includes("Viewer")) return "ro";
+    return "none";
+  }
+
+  function roleBadgeClass(role) {
+    if (role === "Director") return "badge badge-role director";
+    if (role === "Accountant") return "badge badge-role accountant";
+    return "badge badge-role";
+  }
+
+  function permBadge(mode, disabled) {
+    if (disabled) return '<span class="badge badge-disabled">DISABLED</span>';
+    if (mode === "rw") return '<span class="badge badge-rw">RW</span>';
+    if (mode === "ro") return '<span class="badge badge-ro">RO</span>';
+    return '<span class="badge badge-none">NONE</span>';
+  }
+
+  /* Sonner-style Toasts */
+  function toast(message, kind = "success") {
+    const stack = $("#toast-stack");
+    const el = document.createElement("div");
+    el.className = "toast " + (kind === "error" ? "error" : kind === "info" ? "info" : "");
+    el.innerHTML =
+      "<span>" +
+      escHtml(message) +
+      '</span><button type="button" class="btn btn-ghost btn-sm" style="padding:0 5px;min-height:20px" aria-label="Dismiss">×</button>';
+    stack.appendChild(el);
+    requestAnimationFrame(() => el.classList.add("visible"));
+
+    let remaining = kind === "error" ? 6000 : 3800;
+    let started = Date.now();
+    let timerId = null;
+
+    const remove = () => {
+      el.classList.remove("visible");
+      setTimeout(() => el.remove(), 200);
+    };
+    const startTimer = () => {
+      if (document.hidden) return;
+      started = Date.now();
+      timerId = setTimeout(remove, remaining);
+    };
+    const pauseTimer = () => {
+      if (timerId) {
+        clearTimeout(timerId);
+        timerId = null;
+        remaining -= Date.now() - started;
+      }
+    };
+
+    el.addEventListener("mouseenter", pauseTimer);
+    el.addEventListener("mouseleave", startTimer);
+    el.querySelector("button").addEventListener("click", remove);
+    startTimer();
+  }
+
+  function closeAllPopovers() {
+    $$(".popover-menu.open").forEach((p) => p.classList.remove("open"));
+  }
+
+  async function apiAction(payload, btn = null) {
+    if (btn) btn.disabled = true;
+    closeAllPopovers();
+    try {
+      const res = await fetch("/api/action", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": S.csrf,
+        },
+        body: JSON.stringify(Object.assign({ csrf: S.csrf }, payload)),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "Operation failed");
+      }
+      if (data.state) S = data.state;
+      if (data.result && data.result.output && payload.action === "health") {
+        lastHealthOutput = data.result.output;
+      }
+      renderAll();
+      syncJobPoller();
+      toast(
+        data.message || "Operation completed",
+        data.result && data.result.job_id ? "info" : "success"
+      );
+      return data;
+    } catch (err) {
+      toast(err.message || "Operation failed", "error");
+      throw err;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function refreshState(silent = false) {
+    try {
+      const res = await fetch("/api/state", { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error("Unable to refresh state");
+      S = await res.json();
+      renderAll();
+      syncJobPoller();
+      if (!silent) toast("Telemetry refreshed", "info");
+    } catch (err) {
+      if (!silent) toast(err.message, "error");
+    }
+  }
+
+  function syncJobPoller() {
+    if (S.has_active_job && !pollTimer) {
+      pollTimer = setInterval(() => {
+        if (!document.hidden) refreshState(true);
+      }, 1400);
+    } else if (!S.has_active_job && pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function navigate(view) {
+    if (!(view in VIEWS)) return;
+    activeView = view;
+    closeAllPopovers();
+    history.replaceState(null, "", "#" + view);
+    $$(".nav-item").forEach((el) => el.classList.toggle("active", el.dataset.nav === view));
+    $$(".view").forEach((el) => el.classList.toggle("active", el.id === "view-" + view));
+    const [title, sub] = VIEWS[view];
+    $("#page-title").textContent = title;
+    $("#page-subtitle").textContent = sub;
+    if (view === "browser") {
+      ensureBrowserLoaded();
+    }
+  }
+
+  /* SVG Helpers */
+  function renderRingGauge(label, pct, color, subLabel) {
+    const r = 42;
+    const c = 2 * Math.PI * r;
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    const offset = c - (clamped / 100) * c;
+    return `
+      <div class="gauge-col">
+        <div class="gauge-title">${escHtml(label)}</div>
+        <div class="gauge-ring-wrap">
+          <svg viewBox="0 0 104 104" aria-hidden="true">
+            <circle class="gauge-bg" cx="52" cy="52" r="${r}"></circle>
+            <circle class="gauge-fg" cx="52" cy="52" r="${r}" stroke="${color}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
+          </svg>
+          <div class="gauge-center">${clamped}%</div>
+        </div>
+        <div class="gauge-sub">${escHtml(subLabel || "")}</div>
+      </div>
+    `;
+  }
+
+  function renderProjectDonut(projects) {
+    const r = 56;
+    const c = 2 * Math.PI * r;
+    const totalBytes = projects.reduce((acc, p) => acc + (p.total_bytes || 0), 0);
+
+    if (projects.length === 0) {
+      return `
+        <div class="empty-state" style="padding:20px">
+          No project shares provisioned yet. Create <strong>PRJ001</strong>, <strong>FINANCE</strong>, or <strong>LIBRARY</strong> to track per-project usage.
+        </div>
+      `;
+    }
+
+    let offsetAcc = 0;
+    const useEqualVisual = totalBytes === 0;
+    const circles = projects
+      .map((p, idx) => {
+        const frac = useEqualVisual ? 1 / projects.length : p.total_bytes / totalBytes;
+        const segLen = Math.max(0, frac * c);
+        const dashArray = `${segLen.toFixed(2)} ${(c - segLen).toFixed(2)}`;
+        const dashOffset = (-offsetAcc).toFixed(2);
+        offsetAcc += segLen;
+        const color = CHART_COLORS[idx % CHART_COLORS.length];
+        return `<circle cx="78" cy="78" r="${r}" fill="none" stroke="${color}" stroke-width="22" stroke-dasharray="${dashArray}" stroke-dashoffset="${dashOffset}" opacity="${useEqualVisual ? "0.35" : "1"}"></circle>`;
+      })
+      .join("");
+
+    const rows = projects
+      .map((p, idx) => {
+        const pct = totalBytes > 0 ? ((p.total_bytes / totalBytes) * 100).toFixed(1) : "0.0";
+        const color = CHART_COLORS[idx % CHART_COLORS.length];
+        const desc = p.id === "FINANCE" ? "Finance" : p.id === "LIBRARY" ? "Library" : "Project";
+        return `
+          <div class="proj-break-row" data-browse-share="${escHtml(p.id)}" title="Click to browse files in ${escHtml(p.id)}">
+            <div class="legend-left">
+              <span class="swatch" style="background:${color}"></span>
+              <span style="font-weight:550;color:#f1f5f9">${escHtml(p.id)} - ${desc}</span>
+            </div>
+            <div style="color:var(--text-secondary)">${fmtBytes(p.total_bytes)} (${pct}%)</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="donut-layout">
+        <div class="donut-wrap">
+          <svg viewBox="0 0 156 156" aria-hidden="true">
+            <circle cx="78" cy="78" r="${r}" fill="none" stroke="#223049" stroke-width="22"></circle>
+            ${circles}
+          </svg>
+          <div class="donut-center">
+            <span class="donut-center-val">${fmtBytes(totalBytes)}</span>
+            <span class="donut-center-lbl">Used</span>
+          </div>
+        </div>
+        <div class="proj-breakdown">${rows}</div>
+      </div>
+    `;
+  }
+
+  /* Render Topbar & Sidebar */
+  function renderChrome() {
+    const sys = S.system;
+    const pill = $("#top-online-pill");
+    pill.className = "online-pill" + (sys.smbd_running ? "" : " offline");
+    $("#top-online-text").textContent = sys.smbd_running ? "Online" : "Degraded";
+    $("#top-hostname").textContent = sys.hostname || "storage-server";
+    $("#top-os").textContent = sys.os_pretty + (S.lab ? " (Docker Lab)" : "");
+
+    $("#nav-badge-users").textContent = S.users.length;
+    $("#nav-badge-shares").textContent = S.projects.length;
+    const activeJobs = S.jobs.filter((j) => j.status === "Running" || j.status === "Queued");
+    const failedJobs = S.jobs.filter((j) => j.status === "Failed");
+    $("#nav-badge-jobs").textContent = activeJobs.length
+      ? activeJobs.length + " run"
+      : S.jobs.length;
+    $("#notif-dot").classList.toggle("visible", activeJobs.length > 0 || failedJobs.length > 0);
+
+    $("#notif-items-wrap").innerHTML =
+      S.jobs.length === 0
+        ? '<div style="padding:12px 10px;color:var(--text-muted);font-size:12.5px">No background job alerts in this session.</div>'
+        : S.jobs
+            .slice(0, 6)
+            .map(
+              (j) => `
+              <button type="button" class="popover-item" data-nav="logs" style="justify-content:space-between">
+                <span>${escHtml(j.label || j.action)}</span>
+                <span class="badge ${j.status === "Completed" ? "badge-active" : j.status === "Failed" ? "badge-disabled" : "badge-warn"}">${escHtml(j.status)}</span>
+              </button>
+            `
+            )
+            .join("");
+  }
+
+  /* Render Dashboard (Matching Reference Image) */
+  function renderDashboard() {
+    const sys = S.system;
+    const disk = sys.disk;
+    const sysDisk = sys.root_disk || disk;
+    const ram = sys.ram || { percent: 0, used: 0, total: 0 };
+    const activeUsers = S.users.filter((u) => !u.disabled).length;
+    const disabledUsers = S.users.length - activeUsers;
+
+    const bkSt = S.backup.status || {};
+    const snaps = S.backup.local_snapshots || [];
+    const bkReady = S.lab ? bkSt.local_initialized || bkSt.drive_oauth_ready : bkSt.production_configured;
+    const lastSnapLabel = snaps.length > 0 ? snaps[0].time : bkReady ? "Repo initialized" : "Not configured";
+
+    const servicesHtml = (sys.services || [])
+      .map((svc) => {
+        const cls =
+          svc.tone === "ok"
+            ? ""
+            : svc.tone === "info"
+            ? " muted"
+            : svc.tone === "warn"
+            ? " warn"
+            : " off";
+        return `
+          <div class="svc-row">
+            <span class="svc-name">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"></rect><rect x="2" y="14" width="20" height="7" rx="2"></rect><line x1="6" y1="6.5" x2="6.01" y2="6.5"></line><line x1="6" y1="17.5" x2="6.01" y2="17.5"></line></svg>
+              <span>${escHtml(svc.name)}</span>
+            </span>
+            <span class="svc-state${cls}">● ${escHtml(svc.status)}</span>
+          </div>
+        `;
+      })
+      .join("");
+
+    const activities = buildActivities(5);
+    const activitiesHtml =
+      activities.length === 0
+        ? '<div class="empty-state" style="padding:18px">No recent administrative events yet.</div>'
+        : activities
+            .map(
+              (a) => `
+              <div class="activity-row">
+                <div class="activity-left">
+                  <span class="act-icon ${a.tone}">${a.icon}</span>
+                  <span>${escHtml(a.text)}</span>
+                </div>
+                <span class="activity-time">${escHtml(a.time)}</span>
+              </div>
+            `
+            )
+            .join("");
+
+    $("#dashboard-root").innerHTML = `
+      <!-- Row 1: 5 KPI Summary Cards -->
+      <div class="dash-kpi-row">
+        <div class="kpi-box" data-nav="health">
+          <div class="kpi-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+          </div>
+          <div class="kpi-body">
+            <div class="kpi-label">System</div>
+            <div class="kpi-main ${sys.smbd_running ? "healthy" : "warn"}">${sys.smbd_running ? "Healthy" : "Check smbd"}</div>
+            <div class="kpi-sub">Uptime: ${escHtml(sys.uptime_human || "N/A")}</div>
+          </div>
+        </div>
+
+        <div class="kpi-box" data-nav="shares">
+          <div class="kpi-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+          </div>
+          <div class="kpi-body">
+            <div class="kpi-label">${S.lab ? "Storage (Lab Pool)" : "Storage (ZFS)"}</div>
+            <div class="kpi-main">${fmtBytes(disk.used)} <span class="muted-total">/ ${fmtBytes(disk.total)}</span></div>
+            <div class="mini-bar-row">
+              <div class="mini-track"><div class="mini-fill" style="width:${Math.max(3, Math.min(100, disk.percent))}%"></div></div>
+              <span class="kpi-sub" style="color:#e2e8f0;font-weight:600">${Math.round(disk.percent)}%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="kpi-box" data-nav="users">
+          <div class="kpi-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+          </div>
+          <div class="kpi-body">
+            <div class="kpi-label">Users</div>
+            <div class="kpi-main">${S.users.length}</div>
+            <div class="kpi-sub">${activeUsers} active • ${disabledUsers} disabled</div>
+          </div>
+        </div>
+
+        <div class="kpi-box" data-nav="shares">
+          <div class="kpi-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+          </div>
+          <div class="kpi-body">
+            <div class="kpi-label">Projects</div>
+            <div class="kpi-main">${S.projects.length}</div>
+            <div class="kpi-sub">Active SMB shares</div>
+          </div>
+        </div>
+
+        <div class="kpi-box" data-nav="backup">
+          <div class="kpi-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path></svg>
+          </div>
+          <div class="kpi-body">
+            <div class="kpi-label">Backup</div>
+            <div class="kpi-main ${bkReady ? "healthy" : "warn"}">${bkReady ? "✓ OK" : "Setup"}</div>
+            <div class="kpi-sub">Last: ${escHtml(lastSnapLabel)}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 2: System Resources + Storage Pool + Services Status -->
+      <div class="dash-mid-row">
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+              <span>System Resources</span>
+            </h2>
+          </div>
+          <div class="gauges-grid">
+            ${renderRingGauge("CPU", sys.cpu_percent, "#22c55e", sys.cpu_cores ? sys.cpu_cores + " vCPU" : "")}
+            ${renderRingGauge("RAM", ram.percent, "#3b82f6", fmtBytes(ram.used) + " / " + fmtBytes(ram.total))}
+            ${renderRingGauge("Disk (System)", sysDisk.percent, "#8b5cf6", fmtBytes(sysDisk.used) + " / " + fmtBytes(sysDisk.total))}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+              <span>${S.lab ? "Storage Pool (Volume)" : "Storage Pool (ZFS)"}</span>
+            </h2>
+            <span class="card-meta-right">${escHtml(sys.pool_label || "/storage/projects")}</span>
+          </div>
+          <div class="pool-bar-track">
+            <div class="pool-bar-fill" style="width:${Math.max(4, Math.min(100, disk.percent))}%"></div>
+          </div>
+          <div class="pool-legend">
+            <div class="pool-legend-row">
+              <span class="legend-left"><span class="swatch" style="background:#22c55e"></span>Used</span>
+              <strong>${fmtBytes(disk.used)}</strong>
+            </div>
+            <div class="pool-legend-row">
+              <span class="legend-left"><span class="swatch" style="background:#3b82f6"></span>Free</span>
+              <strong>${fmtBytes(disk.free)}</strong>
+            </div>
+            <div class="pool-legend-row">
+              <span class="legend-left"><span class="swatch" style="background:#334155"></span>Total</span>
+              <strong>${fmtBytes(disk.total)}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+              <span>Services Status</span>
+            </h2>
+          </div>
+          <div class="svc-list">${servicesHtml}</div>
+        </div>
+      </div>
+
+      <!-- Row 3: Storage Usage by Project + Recent Activities -->
+      <div class="dash-bot-row">
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+              <span>Storage Usage by Project</span>
+            </h2>
+          </div>
+          ${renderProjectDonut(S.projects)}
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+              <span>Recent Activities</span>
+            </h2>
+            <button type="button" class="link-btn" data-nav="logs">View All Logs →</button>
+          </div>
+          <div class="activity-list">${activitiesHtml}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildActivities(limit) {
+    const out = [];
+    for (const j of S.jobs) {
+      out.push({
+        icon: j.status === "Completed" ? "✓" : j.status === "Failed" ? "!" : "⋯",
+        tone: j.status === "Completed" ? "ok" : j.status === "Failed" ? "warn" : "info",
+        text: `${j.label || j.action} (${j.status})`,
+        time: j.time,
+      });
+    }
+    for (const raw of S.audit_log || []) {
+      const m = raw.match(/^\[([^\]]+)\]\s*(?:\[portal\]\s*)?(.*)$/);
+      const tm = m ? m[1] : "";
+      const msg = m ? m[2] : raw;
+      const isOk = /created|ok|reconciled|backup/i.test(msg);
+      out.push({
+        icon: isOk ? "✓" : "i",
+        tone: isOk ? "ok" : "info",
+        text: msg,
+        time: tm || "logged",
+      });
+    }
+    return out.slice(0, limit);
+  }
+
+  /* Users & Projects View */
+  function renderUsersAndMatrix() {
+    const q = userSearch.trim().toLowerCase();
+    const filtered = S.users.filter((u) => {
+      if (userStatusFilter === "active" && u.disabled) return false;
+      if (userStatusFilter === "disabled" && !u.disabled) return false;
+      if (!q) return true;
+      return [u.username, ...u.roles, ...u.projects].join(" ").toLowerCase().includes(q);
+    });
+
+    $("#users-table-body").innerHTML =
+      filtered
+        .map((u) => {
+          const rolesHtml = u.roles
+            .map((r) => `<span class="${roleBadgeClass(r)}">${escHtml(r)}</span>`)
+            .join("");
+          const projBadges = u.projects
+            .map((p) => `<span class="badge badge-proj">${escHtml(p)}</span>`)
+            .join("");
+          const implicit = [];
+          if (u.roles.includes("Director")) implicit.push('<span class="badge badge-rw">ALL SHARES</span>');
+          else {
+            if (u.roles.includes("Accountant")) implicit.push('<span class="badge badge-rw">FINANCE</span>');
+            if (u.roles.some((r) => ["Designer", "Project Manager", "Viewer"].includes(r))) {
+              implicit.push('<span class="badge badge-ro">LIBRARY</span>');
+            }
+          }
+          return `
+            <tr>
+              <td>
+                <div class="mono" style="font-weight:650;color:#ffffff">${escHtml(u.username)}</div>
+                <div style="font-size:11.5px;color:var(--text-muted)">${u.rw_count} RW • ${u.ro_count} RO</div>
+              </td>
+              <td><div class="pill-list">${rolesHtml}</div></td>
+              <td>
+                <div class="pill-list">
+                  ${projBadges || '<span style="color:var(--text-muted);font-size:12px">No PRJ assigned</span>'}
+                  ${implicit.join("")}
+                </div>
+              </td>
+              <td>${u.disabled ? '<span class="badge badge-disabled">Disabled</span>' : '<span class="badge badge-active">Active</span>'}</td>
+              <td>
+                <div class="row-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" data-edit-user="${escHtml(u.username)}">Edit Access</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-pw-user="${escHtml(u.username)}">Password</button>
+                  <button type="button" class="btn ${u.disabled ? "btn-secondary" : "btn-danger"} btn-sm" data-toggle-user="${escHtml(u.username)}" data-disabled="${u.disabled ? "1" : "0"}">
+                    ${u.disabled ? "Enable" : "Disable"}
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("") ||
+      `<tr><td colspan="5"><div class="empty-state">${
+        S.users.length === 0
+          ? "No SMB users exist yet. Click '+ Create User' to create your first account."
+          : "No users match your filter."
+      }</div></td></tr>`;
+
+    $$("[data-user-filter]").forEach((b) =>
+      b.classList.toggle("active", b.dataset.userFilter === userStatusFilter)
+    );
+
+    const projs = S.projects.map((p) => p.id);
+    if (!S.users.length || !projs.length) {
+      $("#live-matrix-wrap").innerHTML =
+        '<div class="empty-state">Provision at least one User and one Share to display the live User × Share matrix.</div>';
+      return;
+    }
+    const head =
+      "<tr><th>User</th><th>Status</th>" +
+      projs.map((p) => `<th class="mono">${escHtml(p)}</th>`).join("") +
+      "<th></th></tr>";
+    const rows = S.users
+      .map(
+        (u) => `
+        <tr>
+          <td class="mono" style="font-weight:600">${escHtml(u.username)}</td>
+          <td>${u.disabled ? '<span class="badge badge-disabled">Disabled</span>' : '<span class="badge badge-active">Active</span>'}</td>
+          ${projs.map((p) => `<td>${permBadge(u.permissions[p], u.disabled)}</td>`).join("")}
+          <td style="text-align:right"><button type="button" class="btn btn-ghost btn-sm" data-edit-user="${escHtml(u.username)}">Edit</button></td>
+        </tr>
+      `
+      )
+      .join("");
+    $("#live-matrix-wrap").innerHTML = `<div class="table-wrap"><table><thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
+  }
+
+  /* Storage & Shares View */
+  function renderShares() {
+    const existing = new Set(S.projects.map((p) => p.id));
+    $("#quick-prj-btn").textContent = "+ Create " + S.next_prj;
+    $("#quick-prj-btn").dataset.quickProject = S.next_prj;
+    $("#quick-finance-btn").disabled = existing.has("FINANCE");
+    $("#quick-finance-btn").textContent = existing.has("FINANCE") ? "✓ FINANCE Ready" : "+ Create FINANCE";
+    $("#quick-library-btn").disabled = existing.has("LIBRARY");
+    $("#quick-library-btn").textContent = existing.has("LIBRARY") ? "✓ LIBRARY Ready" : "+ Create LIBRARY";
+
+    if (!S.projects.length) {
+      $("#projects-grid").innerHTML =
+        '<div class="card"><div class="empty-state">No SMB shares created yet. Click <strong>+ Create PRJ001</strong>, <strong>FINANCE</strong>, or <strong>LIBRARY</strong> above.</div></div>';
+      return;
+    }
+
+    const smbPrefix = S.lab ? "\\\\127.0.0.1\\" : "\\\\10.10.10.1\\";
+    $("#projects-grid").innerHTML =
+      '<div class="share-grid">' +
+      S.projects
+        .map((p) => {
+          const unc = smbPrefix + p.id;
+          return `
+            <div class="share-card">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+                <div>
+                  <div class="mono" style="font-size:17px;font-weight:700;color:#ffffff">${escHtml(p.id)}</div>
+                  <div style="font-size:12px;color:var(--text-secondary)">${escHtml(p.kind)}</div>
+                </div>
+                <span class="badge badge-info">${p.item_count} items • ${fmtBytes(p.total_bytes)}</span>
+              </div>
+              <div style="background:var(--bg-subtle);border:1px solid var(--border);border-radius:7px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <span class="mono" style="font-size:12px;color:var(--text-secondary)">${escHtml(p.path)}</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-copy="${escHtml(unc)}">Copy UNC</button>
+              </div>
+              <div style="font-size:12.5px;display:flex;flex-direction:column;gap:5px">
+                <div><strong>RW (${p.rw_users.length}):</strong> ${
+                  p.rw_users.length
+                    ? p.rw_users.map((u) => `<span class="badge badge-rw mono">${escHtml(u)}</span>`).join(" ")
+                    : '<span style="color:var(--text-muted)">None</span>'
+                }</div>
+                <div><strong>RO (${p.ro_users.length}):</strong> ${
+                  p.ro_users.length
+                    ? p.ro_users.map((u) => `<span class="badge badge-ro mono">${escHtml(u)}</span>`).join(" ")
+                    : '<span style="color:var(--text-muted)">None</span>'
+                }</div>
+              </div>
+              <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px">
+                <button type="button" class="btn btn-secondary btn-sm" data-browse-share="${escHtml(p.id)}">Browse Files &amp; ACL</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("") +
+      "</div>";
+  }
+
+  /* Guided Setup & System Setup */
+  function renderSetupViews() {
+    const steps = [
+      ["1. Packages", "packages", "Install Samba, ZFS, WireGuard, Restic, Rclone, Sanoid, NUT."],
+      ["2. ZFS Storage Pool", null, "Create mirrored/RAIDZ1 ZFS pool on verified empty disks."],
+      ["3. Firewall (nftables)", null, "Apply storage_guard rules blocking WAN SMB and VPN forwarding."],
+      ["4. Samba SMB3", "samba", "Initialize state.json and enable standalone SMB3_00 server."],
+      ["5. DuckDNS", null, "Configure dynamic DNS updater for WireGuard endpoint."],
+      ["6. WireGuard VPN", "vpn-init", "Provision wg0 (10.10.10.1/24) split-tunnel VPN server."],
+      ["7. ZFS Snapshots", "snapshot-setup", "Enable automated Sanoid snapshot retention policy."],
+      ["8. Offsite Backup", null, "Connect rclone remote and initialize encrypted Restic repo."],
+      ["9. Cockpit", "cockpit", "Enable Cockpit web console on port 9090."],
+      ["10. Health Monitor", "monitor-setup", "Enable periodic verify.sh systemd monitoring timer."],
+    ];
+
+    $("#guided-setup-root").innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title-row">
+          <h2 class="card-title">Provisioning Checklist</h2>
+          <span class="badge ${S.lab ? "badge-info" : "badge-active"}">${S.lab ? "Docker Lab Mode (Host Steps Locked Safely)" : "Production Host Mode"}</span>
+        </div>
+        <div class="step-list">
+          ${steps
+            .map(
+              ([title, act, desc]) => `
+              <div class="step-card">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <strong style="color:#ffffff">${escHtml(title)}</strong>
+                  ${
+                    !S.lab && act
+                      ? `<button type="button" class="btn btn-secondary btn-sm" data-quick-action="${act}">Run</button>`
+                      : `<span class="badge badge-none">${S.lab ? "Ubuntu Host" : "Configure Below"}</span>`
+                  }
+                </div>
+                <div style="font-size:12.5px;color:var(--text-secondary)">${escHtml(desc)}</div>
+              </div>
+            `
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+
+    const refRows = S.rbac_reference
+      .map(
+        (r) => `
+        <tr>
+          <td><span class="${roleBadgeClass(r.role)}">${escHtml(r.role)}</span></td>
+          <td>${permBadge(r.assigned, false)}</td>
+          <td>${permBadge(r.unassigned, false)}</td>
+          <td>${permBadge(r.finance, false)}</td>
+          <td>${permBadge(r.library, false)}</td>
+          <td style="color:var(--text-secondary)">${escHtml(r.note)}</td>
+        </tr>
+      `
+      )
+      .join("");
+
+    $("#system-setup-root").innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title-row">
+          <h2 class="card-title">System Verification &amp; Maintenance</h2>
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-secondary btn-sm" data-quick-action="reconcile">Reconcile Samba &amp; POSIX ACLs</button>
+            ${!S.lab ? '<button type="button" class="btn btn-secondary btn-sm" data-quick-action="inventory">Disk Inventory</button><button type="button" class="btn btn-secondary btn-sm" data-quick-action="verify">Verify Host Config</button>' : ""}
+          </div>
+        </div>
+        <p style="margin:0;color:var(--text-secondary)">
+          Synchronizes <span class="mono">/var/lib/toolkit/state.json</span> with Linux groups (<span class="mono">st_*_rw</span> / <span class="mono">st_*_ro</span>), directory <span class="mono">2770</span> + default POSIX ACLs, and <span class="mono">/etc/samba/smb.conf</span>.
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2 class="card-title">Canonical 7-Role RBAC Policy Matrix</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Role</th><th>Assigned PRJ*</th><th>Unassigned PRJ*</th><th>FINANCE</th><th>LIBRARY</th><th>Scope</th></tr>
+            </thead>
+            <tbody>${refRows}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  /* VPN View */
+  function renderVpn() {
+    const vpn = S.vpn || { enabled: false, interface_up: false, peers: [] };
+    if (S.lab && !vpn.enabled) {
+      $("#vpn-root").innerHTML = `
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">WireGuard Split-Tunnel VPN</h2>
+            <span class="badge badge-info">Loopback Mode (Start with vpn-compose.yaml to enable wg0)</span>
+          </div>
+          <p style="color:var(--text-secondary);margin-top:0">
+            Enable the real Docker WireGuard server + companion <span class="mono">vpn-client</span> container by starting with <span class="mono">docker-lab/vpn-compose.yaml</span>:
+          </p>
+          <pre class="console">PORTAL_PASSWORD='StorageLabPortal2026!' docker compose -p storage-lab -f compose.yaml -f docker-lab/portal-compose.yaml -f docker-lab/vpn-compose.yaml up -d --build</pre>
+        </div>
+      `;
+      return;
+    }
+
+    const peersRows =
+      vpn.peers.length === 0
+        ? '<tr><td colspan="7"><div class="empty-state">No WireGuard peers provisioned yet. Use the form above to add a client peer.</div></td></tr>'
+        : vpn.peers
+            .map(
+              (p) => `
+              <tr>
+                <td>
+                  <div style="display:flex;align-items:center;gap:7px">
+                    <span class="mono" style="font-weight:650;color:#ffffff">${escHtml(p.name)}</span>
+                    ${p.active_in_lab ? '<span class="badge badge-info">vpn-client container</span>' : ""}
+                  </div>
+                </td>
+                <td><span class="badge badge-proj">${escHtml(p.allowed_ips)}</span></td>
+                <td class="mono" style="font-size:12px;color:var(--text-secondary)" title="${escHtml(p.public_key)}">${escHtml(p.public_key.slice(0, 16))}…</td>
+                <td class="mono" style="font-size:12px;color:var(--text-secondary)">${escHtml(p.endpoint || "—")}</td>
+                <td>
+                  <span class="badge ${p.connected ? "badge-active" : "badge-none"}">
+                    ${p.connected ? "● " + escHtml(p.handshake_age) : escHtml(p.handshake_age)}
+                  </span>
+                </td>
+                <td style="font-size:12.5px;color:var(--text-secondary)">
+                  ↓ ${fmtBytes(p.rx_bytes)} · ↑ ${fmtBytes(p.tx_bytes)}
+                </td>
+                <td>
+                  <div class="row-actions">
+                    ${
+                      S.lab && p.has_conf && !p.active_in_lab
+                        ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-switch="${escHtml(p.name)}">Connect Lab Client</button>`
+                        : ""
+                    }
+                    ${
+                      S.lab && p.has_conf
+                        ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-conf="${escHtml(p.name)}">View .conf</button>`
+                        : ""
+                    }
+                    <button type="button" class="btn btn-danger btn-sm" data-vpn-revoke="${escHtml(p.name)}">Revoke</button>
+                  </div>
+                </td>
+              </tr>
+            `
+            )
+            .join("");
+
+    $("#vpn-root").innerHTML = `
+      <div class="dash-kpi-row" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:16px">
+        <div class="kpi-box">
+          <div class="kpi-body">
+            <div class="kpi-label">Interface wg0</div>
+            <div class="kpi-main ${vpn.interface_up ? "healthy" : "warn"}">${vpn.interface_up ? "Running" : "Stopped"}</div>
+            <div class="kpi-sub">UDP Port ${vpn.listen_port || 51820}</div>
+          </div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-body">
+            <div class="kpi-label">Tunnel Gateway</div>
+            <div class="kpi-main mono" style="font-size:19px">${escHtml(vpn.server_ip || "10.10.10.1/24")}</div>
+            <div class="kpi-sub">SMB3 target \\\\10.10.10.1\\&lt;SHARE&gt;</div>
+          </div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-body">
+            <div class="kpi-label">Connected Peers</div>
+            <div class="kpi-main">${vpn.connected_count || 0} <span class="muted-total">/ ${vpn.peers.length}</span></div>
+            <div class="kpi-sub">Active cryptographic handshakes</div>
+          </div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-body">
+            <div class="kpi-label">Split-Tunnel Policy</div>
+            <div class="kpi-main mono" style="font-size:18px;color:#38bdf8">10.10.10.1/32</div>
+            <div class="kpi-sub">Internet stays direct (0.0.0.0/0 blocked)</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title-row">
+          <h2 class="card-title">Add WireGuard Client Peer</h2>
+          <div class="toolbar-group">
+            ${
+              !vpn.interface_up && S.lab
+                ? '<button type="button" class="btn btn-secondary btn-sm" data-quick-action="vpn-up">Start wg0</button>'
+                : ""
+            }
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-vpn">↻ Refresh Handshakes</button>
+          </div>
+        </div>
+        <form id="vpn-add-form" class="toolbar-group">
+          <input name="peer" placeholder="Peer name (e.g. laptop-thang)" required>
+          <input name="octet" type="number" min="2" max="254" value="${vpn.next_octet || 3}" style="width:150px" title="10.10.10.X/32" required>
+          <input name="hostname" value="${escHtml(vpn.default_endpoint || "")}" placeholder="${S.lab ? "Endpoint (e.g. 127.0.0.1)" : "office.duckdns.org"}" required>
+          <button type="submit" class="btn">+ Add Peer</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2 class="card-title">Configured Peers &amp; Live Handshake Telemetry</h2>
+          ${
+            vpn.public_key
+              ? `<span class="mono" style="font-size:12px;color:var(--text-secondary)">Server PubKey: ${escHtml(vpn.public_key)}</span>`
+              : ""
+          }
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Peer</th>
+                <th>Tunnel IP</th>
+                <th>Public Key</th>
+                <th>Endpoint</th>
+                <th>Handshake</th>
+                <th>Traffic</th>
+                <th style="text-align:right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>${peersRows}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    $("#vpn-add-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.currentTarget);
+      const btn = e.currentTarget.querySelector("button[type='submit']");
+      await apiAction(
+        {
+          action: "vpn-add",
+          peer: String(fd.get("peer") || "").trim(),
+          octet: String(fd.get("octet") || "").trim(),
+          hostname: String(fd.get("hostname") || "").trim(),
+        },
+        btn
+      );
+    });
+  }
+
+  /* Backup & Snapshots Views */
+  function renderBackupAndSnapshots() {
+    const st = S.backup.status || {};
+    const snaps = backupTarget === "local" ? S.backup.local_snapshots || [] : S._driveSnapshots || [];
+    const restores = S.backup.restores || [];
+    const isReady = S.lab
+      ? backupTarget === "local"
+        ? st.local_initialized
+        : st.drive_oauth_ready
+      : st.production_configured;
+
+    const snapTableHtml =
+      snaps.length === 0
+        ? `<div class="empty-state">${
+            isReady
+              ? "No snapshots recorded yet. Click 'Run Backup Now' or 'Refresh Snapshots'."
+              : "Initialize the repository first, then run your first encrypted backup."
+          }</div>`
+        : `
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Snapshot ID</th><th>Created</th><th>Host</th><th>Paths</th><th style="text-align:right">Action</th></tr></thead>
+              <tbody>
+                ${snaps
+                  .map(
+                    (s) => `
+                  <tr>
+                    <td><span class="badge badge-proj">${escHtml(s.short_id)}</span></td>
+                    <td>${escHtml(s.time)}</td>
+                    <td class="mono">${escHtml(s.hostname)}</td>
+                    <td class="mono" style="font-size:12px;color:var(--text-secondary)">${escHtml((s.paths || []).join(", "))}</td>
+                    <td style="text-align:right"><button type="button" class="btn btn-secondary btn-sm" data-restore-snap="${escHtml(s.short_id)}">Restore to Staging…</button></td>
+                  </tr>
+                `
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `;
+
+    $("#backup-root").innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title-row">
+          <h2 class="card-title">Repository Controls</h2>
+          <span class="badge ${isReady ? "badge-active" : "badge-warn"}">${
+            S.lab
+              ? backupTarget === "local"
+                ? st.local_initialized
+                  ? "Initialized (/lab-backup/repository)"
+                  : "Uninitialized (/lab-backup/repository)"
+                : st.drive_oauth_ready
+                ? "Google Drive Ready (storage-backup-lab)"
+                : "Enroll OAuth in Lab Menu 9"
+              : st.production_configured
+              ? "Configured"
+              : "Unconfigured"
+          }</span>
+        </div>
+        <div class="toolbar">
+          <div class="toolbar-group">
+            ${
+              S.lab
+                ? `<div class="segmented">
+                    <button type="button" class="seg-btn ${backupTarget === "local" ? "active" : ""}" data-backup-target="local">Local Repository</button>
+                    <button type="button" class="seg-btn ${backupTarget === "drive" ? "active" : ""}" data-backup-target="drive">Google Drive (storage-backup-lab)</button>
+                  </div>`
+                : ""
+            }
+          </div>
+          <div class="toolbar-group">
+            ${
+              S.lab
+                ? `<button type="button" class="btn btn-secondary" id="btn-lab-init" ${backupTarget === "local" && st.local_initialized ? "disabled" : ""}>Initialize Repo…</button>
+                   <button type="button" class="btn" data-quick-action="lab-backup">Run Backup Now</button>`
+                : `<button type="button" class="btn" data-quick-action="backup">Start Backup Service</button>`
+            }
+            <button type="button" class="btn btn-secondary" id="btn-load-snapshots">Refresh Snapshots</button>
+            <button type="button" class="btn btn-secondary" data-quick-action="check">Verify Integrity</button>
+            <button type="button" class="btn btn-secondary" data-quick-action="drive-check">Drive Quota</button>
+            <button type="button" class="btn btn-secondary" id="btn-restore-latest">Restore Latest…</button>
+          </div>
+        </div>
+        ${snapTableHtml}
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2 class="card-title">Staged Recovery Directories (${S.lab ? "/lab-restore" : "/var/tmp"})</h2>
+        </div>
+        ${
+          restores.length === 0
+            ? '<div class="empty-state">No staged restores created yet.</div>'
+            : `<div class="table-wrap"><table><thead><tr><th>Directory</th><th>Timestamp</th><th>Recovered Files</th></tr></thead><tbody>${restores
+                .map(
+                  (r) =>
+                    `<tr><td class="mono">${escHtml(r.path)}</td><td>${escHtml(r.modified)}</td><td>${r.file_count} files</td></tr>`
+                )
+                .join("")}</tbody></table></div>`
+        }
+      </div>
+    `;
+
+    $("#snapshots-root").innerHTML = `
+      <div class="card">
+        <div class="card-title-row">
+          <h2 class="card-title">Point-in-Time Restic Snapshots</h2>
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-load-snapshots-2">Refresh Snapshots</button>
+            ${S.lab ? '<button type="button" class="btn btn-sm" data-quick-action="lab-backup">+ Create Snapshot Now</button>' : ""}
+          </div>
+        </div>
+        ${snapTableHtml}
+      </div>
+    `;
+  }
+
+  /* System Health & Logs */
+  function renderHealthAndLogs() {
+    const sys = S.system;
+    $("#health-root").innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title-row">
+          <h2 class="card-title">Live Samba SMB3 &amp; Filesystem Diagnostics</h2>
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-secondary btn-sm" data-quick-action="health">Run Full Health Check (df + smbstatus)</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-quick-action="reconcile">Reconcile ACLs &amp; Samba</button>
+          </div>
+        </div>
+        <pre class="console">${escHtml(
+          lastHealthOutput ||
+            (sys.smb_brief
+              ? "=== Active Samba Sessions (smbstatus -b) ===\n" + sys.smb_brief
+              : "Click 'Run Full Health Check' above to capture live df -h and smbstatus output.")
+        )}</pre>
+      </div>
+    `;
+
+    const jobsHtml =
+      S.jobs.length === 0
+        ? '<div class="empty-state">No background jobs triggered in this session.</div>'
+        : S.jobs
+            .map(
+              (j) => `
+              <div style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:10px;background:var(--bg-subtle)">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px">
+                  <div>
+                    <strong>${escHtml(j.label || j.action)}</strong>
+                    <span class="mono" style="color:var(--text-muted);margin-left:8px">#${escHtml(j.id)} • ${escHtml(j.time)}${j.duration_s ? " (" + j.duration_s + "s)" : ""}</span>
+                  </div>
+                  <span class="badge ${j.status === "Completed" ? "badge-active" : j.status === "Failed" ? "badge-disabled" : "badge-warn"}">${escHtml(j.status)}</span>
+                </div>
+                <pre class="console" style="max-height:220px">${escHtml(j.output || (j.status === "Running" ? "Task running..." : "No output"))}</pre>
+              </div>
+            `
+            )
+            .join("");
+
+    $("#logs-root").innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title-row"><h2 class="card-title">Background Job Execution Logs</h2></div>
+        ${jobsHtml}
+      </div>
+      <div class="card">
+        <div class="card-title-row"><h2 class="card-title">Security &amp; Administration Audit Log (/var/lib/toolkit/audit.log)</h2></div>
+        <pre class="console">${escHtml((S.audit_log || []).join("\n") || "No audit events recorded yet.")}</pre>
+      </div>
+    `;
+  }
+
+  /* Interactive File Browser */
+  async function loadShareBrowser(shareId, subpath = "") {
+    browserShare = shareId;
+    browserSubpath = subpath;
+    renderBrowserShell(true);
+    try {
+      const url =
+        "/api/share?name=" +
+        encodeURIComponent(shareId) +
+        (subpath ? "&path=" + encodeURIComponent(subpath) : "");
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Unable to browse share");
+      browserData = data.share;
+      renderBrowserShell(false);
+    } catch (err) {
+      browserData = null;
+      $("#browser-root").innerHTML = `<div class="banner error">${escHtml(err.message)}</div>`;
+    }
+  }
+
+  function ensureBrowserLoaded() {
+    if (!S.projects.length) {
+      $("#browser-root").innerHTML =
+        '<div class="card"><div class="empty-state">Create a project share first to browse files and POSIX ACLs.</div></div>';
+      return;
+    }
+    if (!browserShare || !S.projects.some((p) => p.id === browserShare)) {
+      loadShareBrowser(S.projects[0].id, "");
+    } else if (!browserData) {
+      loadShareBrowser(browserShare, browserSubpath);
+    } else {
+      renderBrowserShell(false);
+    }
+  }
+
+  function renderBrowserShell(loading) {
+    if (!S.projects.length) return;
+    const shareTabs = S.projects
+      .map(
+        (p) =>
+          `<button type="button" class="seg-btn ${p.id === browserShare ? "active" : ""}" data-select-browser-share="${escHtml(p.id)}">${escHtml(p.id)}</button>`
+      )
+      .join("");
+
+    if (loading || !browserData) {
+      $("#browser-root").innerHTML = `
+        <div class="card">
+          <div class="toolbar"><div class="segmented">${shareTabs}</div></div>
+          <div class="empty-state">Loading share contents...</div>
+        </div>
+      `;
+      return;
+    }
+
+    const parts = browserSubpath ? browserSubpath.split("/").filter(Boolean) : [];
+    const upPath = parts.slice(0, -1).join("/");
+
+    const rows =
+      browserData.entries.length === 0
+        ? '<tr><td colspan="4"><div class="empty-state">This folder is currently empty.</div></td></tr>'
+        : browserData.entries
+            .map((e) => {
+              const nextRel = browserSubpath ? browserSubpath + "/" + e.name : e.name;
+              return `
+                <tr>
+                  <td class="mono">
+                    ${
+                      e.type === "dir"
+                        ? `<button type="button" class="link-btn mono" data-enter-sub="${escHtml(nextRel)}">📁 ${escHtml(e.name)}/</button>`
+                        : `📄 ${escHtml(e.name)}`
+                    }
+                  </td>
+                  <td class="mono">${escHtml(e.mode)}</td>
+                  <td>${e.type === "dir" ? "Directory" : fmtBytes(e.size)}</td>
+                  <td style="color:var(--text-secondary)">${escHtml(e.modified)}</td>
+                </tr>
+              `;
+            })
+            .join("");
+
+    $("#browser-root").innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <div class="segmented">${shareTabs}</div>
+            ${
+              browserSubpath
+                ? `<button type="button" class="btn btn-secondary btn-sm" data-enter-sub="${escHtml(upPath)}">↑ Up One Level</button>`
+                : ""
+            }
+          </div>
+          <span class="mono" style="color:var(--text-secondary);font-size:12.5px">/storage/projects/${escHtml(browserShare)}${browserSubpath ? "/" + escHtml(browserSubpath) : ""}</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Permissions</th><th>Size</th><th>Modified</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title-row"><h2 class="card-title">POSIX Access Control List (getfacl)</h2></div>
+        <pre class="console">${escHtml(browserData.acl || "getfacl output unavailable")}</pre>
+      </div>
+    `;
+  }
+
+  /* Cockpit & Docker Lab Views */
+  function renderToolsViews() {
+    $("#cockpit-root").innerHTML = `
+      <div class="card">
+        <div class="card-title-row">
+          <h2 class="card-title">Cockpit Web Console (:9090)</h2>
+          <span class="badge ${S.lab ? "badge-info" : "badge-active"}">${S.lab ? "Ubuntu Host Feature" : "Production"}</span>
+        </div>
+        <p style="color:var(--text-secondary);margin-top:0">
+          Cockpit provides low-level SMART disk monitoring and systemd unit inspection on dedicated Ubuntu 24.04 servers (<span class="mono">https://127.0.0.1:9090</span>).
+          All Samba RBAC, project share provisioning, and Restic recovery operations are managed directly inside this Storage Server Manager portal.
+        </p>
+        ${!S.lab ? '<button type="button" class="btn" data-quick-action="cockpit">Enable Cockpit Socket</button>' : ""}
+      </div>
+    `;
+
+    $("#docker-lab-root").innerHTML = `
+      <div class="card">
+        <div class="card-title-row">
+          <h2 class="card-title">Docker Lab Runtime &amp; Client Quick Reference</h2>
+          <span class="badge ${S.lab ? "badge-active" : "badge-none"}">${S.lab ? "Active Container" : "Production Host"}</span>
+        </div>
+        <pre class="console"># Interactive CLI Admin Menu (shares lock &amp; state.json with Web Portal)
+docker compose -p storage-lab exec storage storage-admin
+
+# Test SMB3 Share Access from Host / Container
+docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U designer01
+
+# Isolated Persistent Volumes
+/storage/projects    -> Live SMB3 shares + POSIX ACLs
+/var/lib/toolkit     -> state.json + audit.log + admin lock
+/lab-backup          -> Encrypted Restic repository &amp; keyfile
+/lab-restore         -> Isolated 0700 staging directories</pre>
+      </div>
+    `;
+  }
+
+  function renderAll() {
+    renderChrome();
+    renderDashboard();
+    renderSetupViews();
+    renderUsersAndMatrix();
+    renderShares();
+    renderVpn();
+    renderBackupAndSnapshots();
+    renderHealthAndLogs();
+    renderToolsViews();
+    if (activeView === "browser" && browserData) renderBrowserShell(false);
+  }
+
+  /* Modals */
+  const backdrop = $("#modal-backdrop");
+  const modalTitle = $("#modal-title");
+  const modalBody = $("#modal-body");
+  const modalFooter = $("#modal-footer");
+
+  function openModal(title, bodyHtml, footerHtml, onMount) {
+    closeAllPopovers();
+    modalTitle.textContent = title;
+    modalBody.innerHTML = bodyHtml;
+    modalFooter.innerHTML = footerHtml;
+    backdrop.classList.add("open");
+    if (onMount) onMount(modalBody, modalFooter);
+    const first = modalBody.querySelector("input:not([type='checkbox']), button");
+    if (first) first.focus();
+  }
+
+  function closeModal() {
+    backdrop.classList.remove("open");
+  }
+
+  function generateStrongPassword() {
+    const chars = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*-_=+";
+    const arr = new Uint32Array(20);
+    crypto.getRandomValues(arr);
+    return Array.from(arr, (n) => chars[n % chars.length]).join("");
+  }
+
+  function renderCheckTiles(name, items, selectedSet) {
+    if (!items.length) {
+      return '<div style="font-size:12.5px;color:var(--text-muted)">No standard PRJ shares exist yet.</div>';
+    }
+    return (
+      '<div class="check-grid">' +
+      items
+        .map((it) => {
+          const checked = selectedSet.has(it);
+          return `
+            <label class="check-tile ${checked ? "checked" : ""}">
+              <input type="checkbox" name="${escHtml(name)}" value="${escHtml(it)}" ${checked ? "checked" : ""}>
+              <span>${escHtml(it)}</span>
+            </label>
+          `;
+        })
+        .join("") +
+      "</div>"
+    );
+  }
+
+  function bindAccessPreview(container) {
+    const update = () => {
+      container.querySelectorAll(".check-tile").forEach((t) => {
+        const cb = t.querySelector("input[type='checkbox']");
+        t.classList.toggle("checked", Boolean(cb && cb.checked));
+      });
+      const roles = $$("input[name='roles']:checked", container).map((i) => i.value);
+      const projs = $$("input[name='projects']:checked", container).map((i) => i.value);
+      const box = container.querySelector("[data-access-preview]");
+      if (!box) return;
+      if (!S.projects.length) {
+        box.innerHTML = '<span style="color:var(--text-muted);font-size:12px">Create shares to preview effective access.</span>';
+        return;
+      }
+      box.innerHTML = S.projects
+        .map((p) => {
+          const m = computeModeJS(roles, projs, false, p.id);
+          return `<span class="badge ${m === "rw" ? "badge-rw" : m === "ro" ? "badge-ro" : "badge-none"} mono">${escHtml(p.id)}: ${m.toUpperCase()}</span>`;
+        })
+        .join(" ");
+    };
+    container.addEventListener("change", update);
+    update();
+  }
+
+  function showCreateUserModal() {
+    const stdProjects = S.projects.map((p) => p.id).filter((id) => id !== "FINANCE" && id !== "LIBRARY");
+    openModal(
+      "Create SMB User",
+      `
+        <div class="field">
+          <label for="cu-user">Username</label>
+          <input id="cu-user" placeholder="e.g. designer01" autocomplete="off" required>
+          <span class="field-hint">Lowercase a–z, digits, underscore (max 24 chars).</span>
+        </div>
+        <div class="field">
+          <label for="cu-pw">SMB Password (12–128 characters)</label>
+          <div style="display:flex;gap:6px">
+            <input id="cu-pw" type="password" style="flex:1" placeholder="Minimum 12 characters" autocomplete="new-password" required>
+            <button type="button" class="btn btn-secondary btn-sm" id="cu-show">Show</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="cu-gen">Generate</button>
+          </div>
+          <span class="field-hint" id="cu-len">0 / 12+ characters</span>
+        </div>
+        <div class="field">
+          <label>Roles</label>
+          ${renderCheckTiles("roles", S.roles_catalog, new Set(["Designer"]))}
+        </div>
+        <div class="field">
+          <label>Assigned Projects</label>
+          ${renderCheckTiles("projects", stdProjects, new Set())}
+        </div>
+        <div class="preview-box">
+          <div style="font-size:11px;font-weight:650;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase">Effective Access Preview</div>
+          <div class="pill-list" data-access-preview></div>
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn" id="cu-save">Create User</button>
+      `,
+      (body, footer) => {
+        bindAccessPreview(body);
+        const pw = $("#cu-pw", body);
+        const hint = $("#cu-len", body);
+        const upd = () => {
+          hint.textContent = pw.value.length + " chars " + (pw.value.length >= 12 ? "✓ Valid" : "(min 12)");
+          hint.style.color = pw.value.length >= 12 ? "var(--green)" : "var(--text-muted)";
+        };
+        pw.addEventListener("input", upd);
+        $("#cu-show", body).addEventListener("click", (e) => {
+          const s = pw.type === "password";
+          pw.type = s ? "text" : "password";
+          e.currentTarget.textContent = s ? "Hide" : "Show";
+        });
+        $("#cu-gen", body).addEventListener("click", () => {
+          pw.value = generateStrongPassword();
+          pw.type = "text";
+          $("#cu-show", body).textContent = "Hide";
+          upd();
+          navigator.clipboard?.writeText(pw.value).catch(() => {});
+          toast("Generated 20-char password (copied)", "info");
+        });
+        $("#cu-save", footer).addEventListener("click", async (e) => {
+          const user = $("#cu-user", body).value.trim();
+          const roles = $$("input[name='roles']:checked", body).map((i) => i.value);
+          const projects = $$("input[name='projects']:checked", body).map((i) => i.value);
+          await apiAction({ action: "create-user", user, password: pw.value, roles, projects }, e.currentTarget);
+          closeModal();
+        });
+      }
+    );
+  }
+
+  function showEditUserModal(username) {
+    const u = S.users.find((x) => x.username === username);
+    if (!u) return;
+    const stdProjects = S.projects.map((p) => p.id).filter((id) => id !== "FINANCE" && id !== "LIBRARY");
+    openModal(
+      "Edit Access — " + u.username,
+      `
+        <div class="field">
+          <label>Roles</label>
+          ${renderCheckTiles("roles", S.roles_catalog, new Set(u.roles))}
+        </div>
+        <div class="field">
+          <label>Assigned Standard Projects</label>
+          ${renderCheckTiles("projects", stdProjects, new Set(u.projects))}
+        </div>
+        <div class="preview-box">
+          <div style="font-size:11px;font-weight:650;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase">Effective Access After Save</div>
+          <div class="pill-list" data-access-preview></div>
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn" id="eu-save">Save Changes</button>
+      `,
+      (body, footer) => {
+        bindAccessPreview(body);
+        $("#eu-save", footer).addEventListener("click", async (e) => {
+          const roles = $$("input[name='roles']:checked", body).map((i) => i.value);
+          const projects = $$("input[name='projects']:checked", body).map((i) => i.value);
+          await apiAction({ action: "update-user", user: u.username, roles, projects }, e.currentTarget);
+          closeModal();
+        });
+      }
+    );
+  }
+
+  function showPasswordModal(username) {
+    openModal(
+      "Reset SMB Password — " + username,
+      `
+        <div class="field">
+          <label for="rp-pw">New SMB Password (12–128 characters)</label>
+          <div style="display:flex;gap:6px">
+            <input id="rp-pw" type="password" style="flex:1" placeholder="Enter strong password" required>
+            <button type="button" class="btn btn-secondary btn-sm" id="rp-gen">Generate</button>
+          </div>
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn" id="rp-save">Update Password</button>
+      `,
+      (body, footer) => {
+        const pw = $("#rp-pw", body);
+        $("#rp-gen", body).addEventListener("click", () => {
+          pw.value = generateStrongPassword();
+          pw.type = "text";
+          navigator.clipboard?.writeText(pw.value).catch(() => {});
+          toast("Generated password (copied)", "info");
+        });
+        $("#rp-save", footer).addEventListener("click", async (e) => {
+          await apiAction({ action: "password", user: username, password: pw.value }, e.currentTarget);
+          closeModal();
+        });
+      }
+    );
+  }
+
+  function showCreateProjectModal() {
+    openModal(
+      "Create SMB Share",
+      `
+        <div class="field">
+          <label for="cp-id">Share ID</label>
+          <input id="cp-id" value="${escHtml(S.next_prj)}" placeholder="PRJ001, FINANCE, LIBRARY, or number" required>
+          <span class="field-hint">Automatically creates Linux RW/RO groups, applies 2770 + POSIX default ACLs, and reloads smbd.</span>
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn" id="cp-save">Create Share</button>
+      `,
+      (body, footer) => {
+        $("#cp-save", footer).addEventListener("click", async (e) => {
+          await apiAction({ action: "project", project: $("#cp-id", body).value.trim() }, e.currentTarget);
+          closeModal();
+        });
+      }
+    );
+  }
+
+  function showInitRepoModal() {
+    openModal(
+      "Initialize Encrypted Restic Repository",
+      `
+        <div class="banner">Target: <strong class="mono">${backupTarget === "drive" ? "rclone:labdrive:storage-backup-lab" : "/lab-backup/repository"}</strong></div>
+        <div class="field">
+          <label for="ir-c">Type <span class="mono">INIT</span> to confirm</label>
+          <input id="ir-c" placeholder="INIT" autocomplete="off" required>
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn" id="ir-save">Initialize</button>
+      `,
+      (body, footer) => {
+        $("#ir-save", footer).addEventListener("click", async (e) => {
+          await apiAction({ action: "lab-init", target: backupTarget, confirm: $("#ir-c", body).value.trim() }, e.currentTarget);
+          closeModal();
+        });
+      }
+    );
+  }
+
+  function showRestoreModal(snapId) {
+    openModal(
+      "Staged Snapshot Restore",
+      `
+        <div class="banner">Files are restored safely into an isolated <span class="mono">0700</span> directory under <span class="mono">${S.lab ? "/lab-restore" : "/var/tmp"}</span> without overwriting live shares.</div>
+        <div class="field">
+          <label for="rs-id">Snapshot ID</label>
+          <input id="rs-id" class="mono" value="${escHtml(snapId || "latest")}" required>
+        </div>
+        <div class="field">
+          <label for="rs-c">Type <span class="mono">RESTORE</span> to confirm</label>
+          <input id="rs-c" placeholder="RESTORE" autocomplete="off" required>
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn" id="rs-save">Start Restore</button>
+      `,
+      (body, footer) => {
+        $("#rs-save", footer).addEventListener("click", async (e) => {
+          await apiAction(
+            {
+              action: "restore",
+              target: S.lab ? backupTarget : "",
+              snapshot: $("#rs-id", body).value.trim(),
+              confirm: $("#rs-c", body).value.trim(),
+            },
+            e.currentTarget
+          );
+          closeModal();
+        });
+      }
+    );
+  }
+
+  function showDisableModal(username) {
+    openModal(
+      "Disable User — " + username,
+      `<div class="banner error">Disabling <strong>${escHtml(username)}</strong> locks their Samba credentials, removes share group access, and terminates active SMB sessions immediately.</div>`,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn btn-danger" id="du-save">Disable User</button>
+      `,
+      (_b, footer) => {
+        $("#du-save", footer).addEventListener("click", async (e) => {
+          await apiAction({ action: "status", user: username, change: "Disable" }, e.currentTarget);
+          closeModal();
+        });
+      }
+    );
+  }
+
+  async function showVpnConfigModal(peerName) {
+    openModal(
+      "WireGuard Client Config — " + peerName,
+      '<div class="empty-state">Loading client tunnel configuration...</div>',
+      '<button type="button" class="btn btn-secondary" data-close-modal>Close</button>'
+    );
+    try {
+      const res = await fetch("/api/vpn-config?peer=" + encodeURIComponent(peerName));
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Unable to read config");
+      modalBody.innerHTML = `
+        <div class="banner">
+          Strict split-tunnel profile (<span class="mono">AllowedIPs = 10.10.10.1/32</span>). Import into WireGuard Desktop/Mobile or test via <span class="mono">vpn-client</span> container.
+        </div>
+        <pre class="console" id="vpn-conf-pre">${escHtml(data.config)}</pre>
+      `;
+      modalFooter.innerHTML = `
+        <button type="button" class="btn btn-secondary" data-close-modal>Close</button>
+        <button type="button" class="btn" id="vpn-copy-conf">Copy .conf</button>
+      `;
+      $("#vpn-copy-conf", modalFooter).addEventListener("click", () => {
+        navigator.clipboard?.writeText(data.config).catch(() => {});
+        toast("Copied WireGuard config to clipboard", "info");
+      });
+    } catch (err) {
+      modalBody.innerHTML = `<div class="banner error">${escHtml(err.message)}</div>`;
+    }
+  }
+
+  function showRevokePeerModal(peerName) {
+    openModal(
+      "Revoke WireGuard Peer — " + peerName,
+      `
+        <div class="banner error">
+          Revoking <strong>${escHtml(peerName)}</strong> immediately removes its public key from <span class="mono">wg0</span> and deletes <span class="mono">${escHtml(peerName)}.conf</span>.
+        </div>
+        <div class="field">
+          <label for="rv-c">Type <span class="mono">REVOKE</span> to confirm</label>
+          <input id="rv-c" placeholder="REVOKE" autocomplete="off" required>
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn btn-danger" id="rv-save">Revoke Peer</button>
+      `,
+      (body, footer) => {
+        $("#rv-save", footer).addEventListener("click", async (e) => {
+          await apiAction(
+            { action: "vpn-revoke", peer: peerName, confirm: $("#rv-c", body).value.trim() },
+            e.currentTarget
+          );
+          closeModal();
+        });
+      }
+    );
+  }
+
+  /* Global Click & Keyboard Delegation */
+  document.addEventListener("click", async (ev) => {
+    const popBtn = ev.target.closest("#btn-actions-menu, #btn-notifications, #btn-profile-menu");
+    if (popBtn) {
+      const map = {
+        "btn-actions-menu": "#popover-actions",
+        "btn-notifications": "#popover-notifications",
+        "btn-profile-menu": "#popover-profile",
+      };
+      const targetPop = $(map[popBtn.id]);
+      const wasOpen = targetPop.classList.contains("open");
+      closeAllPopovers();
+      if (!wasOpen) targetPop.classList.add("open");
+      return;
+    }
+
+    if (!ev.target.closest(".popover-menu")) {
+      closeAllPopovers();
+    }
+
+    if (ev.target === backdrop) {
+      closeModal();
+      return;
+    }
+
+    const el = ev.target.closest(
+      "button, [data-nav], [data-browse-share], [data-open-modal], [data-quick-action]"
+    );
+    if (!el) return;
+
+    if (el.hasAttribute("data-close-modal")) {
+      closeModal();
+      return;
+    }
+    if (el.dataset.browseShare) {
+      navigate("browser");
+      loadShareBrowser(el.dataset.browseShare, "");
+      return;
+    }
+    if (el.dataset.selectBrowserShare) {
+      loadShareBrowser(el.dataset.selectBrowserShare, "");
+      return;
+    }
+    if (el.dataset.enterSub !== undefined) {
+      loadShareBrowser(browserShare, el.dataset.enterSub);
+      return;
+    }
+    if (el.dataset.nav) {
+      navigate(el.dataset.nav);
+      return;
+    }
+    if (el.dataset.openModal === "create-user") {
+      showCreateUserModal();
+      return;
+    }
+    if (el.dataset.openModal === "create-project") {
+      showCreateProjectModal();
+      return;
+    }
+    if (el.dataset.editUser) {
+      showEditUserModal(el.dataset.editUser);
+      return;
+    }
+    if (el.dataset.pwUser) {
+      showPasswordModal(el.dataset.pwUser);
+      return;
+    }
+    if (el.dataset.toggleUser) {
+      if (el.dataset.disabled === "1") {
+        await apiAction({ action: "status", user: el.dataset.toggleUser, change: "Enable" }, el);
+      } else {
+        showDisableModal(el.dataset.toggleUser);
+      }
+      return;
+    }
+    if (el.dataset.quickProject) {
+      await apiAction({ action: "project", project: el.dataset.quickProject }, el);
+      return;
+    }
+    if (el.dataset.copy) {
+      navigator.clipboard?.writeText(el.dataset.copy).catch(() => {});
+      toast("Copied: " + el.dataset.copy, "info");
+      return;
+    }
+    if (el.dataset.userFilter) {
+      userStatusFilter = el.dataset.userFilter;
+      renderUsersAndMatrix();
+      return;
+    }
+    if (el.dataset.backupTarget) {
+      backupTarget = el.dataset.backupTarget;
+      renderBackupAndSnapshots();
+      return;
+    }
+    if (el.dataset.restoreSnap) {
+      showRestoreModal(el.dataset.restoreSnap);
+      return;
+    }
+    if (el.id === "btn-lab-init") {
+      showInitRepoModal();
+      return;
+    }
+    if (el.id === "btn-restore-latest") {
+      showRestoreModal("latest");
+      return;
+    }
+    if (el.id === "act-backup-now") {
+      if (S.lab) {
+        const st = S.backup.status || {};
+        if (!st.local_initialized && backupTarget === "local") {
+          navigate("backup");
+          showInitRepoModal();
+          return;
+        }
+        await apiAction({ action: "lab-backup", target: backupTarget });
+      } else {
+        await apiAction({ action: "backup" });
+      }
+      return;
+    }
+    if (el.id === "btn-load-snapshots" || el.id === "btn-load-snapshots-2") {
+      el.disabled = true;
+      try {
+        const res = await fetch("/api/snapshots?target=" + encodeURIComponent(S.lab ? backupTarget : "local"));
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "Unable to load snapshots");
+        if (backupTarget === "local") S.backup.local_snapshots = data.snapshots;
+        else S._driveSnapshots = data.snapshots;
+        renderBackupAndSnapshots();
+        toast("Loaded " + data.snapshots.length + " snapshot(s)", "info");
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        el.disabled = false;
+      }
+      return;
+    }
+    if (el.id === "menu-refresh-telemetry" || el.id === "btn-refresh-vpn") {
+      await refreshState(false);
+      return;
+    }
+    if (el.dataset.vpnConf) {
+      showVpnConfigModal(el.dataset.vpnConf);
+      return;
+    }
+    if (el.dataset.vpnRevoke) {
+      showRevokePeerModal(el.dataset.vpnRevoke);
+      return;
+    }
+    if (el.dataset.vpnSwitch) {
+      await apiAction({ action: "vpn-activate-client", peer: el.dataset.vpnSwitch }, el);
+      setTimeout(() => refreshState(true), 2200);
+      return;
+    }
+    if (el.dataset.quickAction) {
+      const act = el.dataset.quickAction;
+      const payload = { action: act };
+      if (["lab-backup", "check", "snapshots"].includes(act) && S.lab) {
+        payload.target = backupTarget;
+      }
+      if (act === "health") navigate("health");
+      await apiAction(payload, el);
+    }
+  });
+
+  $("#user-search-input")?.addEventListener("input", (e) => {
+    userSearch = e.target.value;
+    renderUsersAndMatrix();
+  });
+
+  $("#inline-create-project-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = $("#inline-project-id");
+    const btn = e.currentTarget.querySelector("button[type='submit']");
+    await apiAction({ action: "project", project: inp.value.trim() }, btn);
+    inp.value = "";
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeAllPopovers();
+      if (backdrop.classList.contains("open")) closeModal();
+      return;
+    }
+    const tag = (document.activeElement && document.activeElement.tagName) || "";
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(tag)) return;
+    if (e.key === "/" && activeView === "users") {
+      e.preventDefault();
+      $("#user-search-input")?.focus();
+    } else if (e.key === "r" || e.key === "R") {
+      refreshState(false);
+    }
+  });
+
+  navigate(activeView);
+  renderAll();
+  syncJobPoller();
+})();

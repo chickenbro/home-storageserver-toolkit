@@ -1,0 +1,304 @@
+import base64
+import http.client
+import importlib.util
+import json
+import os
+import pathlib
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from unittest import mock
+from urllib.parse import urlencode
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PORTAL_DIR = ROOT / "web-portal"
+
+
+def load_portal_server():
+    import sys
+
+    if str(PORTAL_DIR) not in sys.path:
+        sys.path.insert(0, str(PORTAL_DIR))
+    spec = importlib.util.spec_from_file_location(
+        "portal_server", PORTAL_DIR / "server.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class PortalHTTPAndSecurityTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = pathlib.Path(self.tmp.name)
+        self.toolkit_dir = base / "toolkit"
+        self.projects_dir = base / "projects"
+        self.toolkit_dir.mkdir(parents=True)
+        self.projects_dir.mkdir(parents=True)
+
+        self.env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "STORAGE_BACKEND": "local",
+                "PORTAL_PASSWORD": "UnitTestPortalPassword2026!",
+            },
+        )
+        self.env_patch.start()
+        self.portal = load_portal_server()
+        self.portal.STATE = self.toolkit_dir / "state.json"
+        self.portal.AUDIT_LOG = self.toolkit_dir / "audit.log"
+        self.portal.PROJECTS_DIR = self.projects_dir
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.portal.Handler)
+        self.port = self.server.server_port
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+        raw_auth = b"admin:UnitTestPortalPassword2026!"
+        self.auth_header = "Basic " + base64.b64encode(raw_auth).decode()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.env_patch.stop()
+        self.tmp.cleanup()
+
+    def _request(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        hdrs = {"Host": f"localhost:{self.port}"}
+        if headers:
+            hdrs.update(headers)
+        conn.request(method, path, body=body, headers=hdrs)
+        resp = conn.getresponse()
+        data = resp.read().decode("utf-8")
+        conn.close()
+        return resp, data
+
+    def test_rejects_invalid_host_header(self):
+        resp, data = self._request(
+            "GET",
+            "/api/state",
+            headers={"Host": "evil.example.com", "Authorization": self.auth_header},
+        )
+        self.assertEqual(resp.status, 403)
+        self.assertIn("Invalid host", data)
+
+    def test_requires_valid_basic_auth_and_serves_separated_static_ui(self):
+        resp, _ = self._request("GET", "/")
+        self.assertEqual(resp.status, 401)
+        self.assertIn("Basic", resp.getheader("WWW-Authenticate", ""))
+
+        bad_auth = "Basic " + base64.b64encode(b"admin:WrongPassword123456!").decode()
+        resp_bad, _ = self._request("GET", "/", headers={"Authorization": bad_auth})
+        self.assertEqual(resp_bad.status, 401)
+
+        resp_ok, html_body = self._request(
+            "GET", "/", headers={"Authorization": self.auth_header}
+        )
+        self.assertEqual(resp_ok.status, 200)
+        csp = resp_ok.getheader("Content-Security-Policy", "")
+        self.assertIn("script-src 'self'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertIn("Storage Server Manager", html_body)
+        self.assertIn('/static/styles.css', html_body)
+        self.assertIn('/static/app.js', html_body)
+
+        resp_css, css_body = self._request(
+            "GET", "/static/styles.css", headers={"Authorization": self.auth_header}
+        )
+        self.assertEqual(resp_css.status, 200)
+        self.assertIn("text/css", resp_css.getheader("Content-Type", ""))
+        self.assertNotIn("transition: all", css_body)
+
+        resp_js, js_body = self._request(
+            "GET", "/static/app.js", headers={"Authorization": self.auth_header}
+        )
+        self.assertEqual(resp_js.status, 200)
+        self.assertIn("javascript", resp_js.getheader("Content-Type", ""))
+        self.assertIn("renderDashboard", js_body)
+
+        resp_traversal, _ = self._request(
+            "GET",
+            "/static/../server.py",
+            headers={"Authorization": self.auth_header},
+        )
+        self.assertEqual(resp_traversal.status, 404)
+
+    def test_rejects_missing_or_wrong_csrf_on_post_and_api(self):
+        resp, data = self._request(
+            "POST",
+            "/api/action",
+            body=json.dumps({"action": "reconcile", "csrf": "wrong-token"}),
+            headers={
+                "Authorization": self.auth_header,
+                "Content-Type": "application/json",
+            },
+        )
+        self.assertEqual(resp.status, 403)
+        self.assertIn("CSRF", data)
+
+        form_body = urlencode({"action": "reconcile", "csrf": "bad"})
+        resp_form, _ = self._request(
+            "POST",
+            "/",
+            body=form_body,
+            headers={
+                "Authorization": self.auth_header,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+        self.assertEqual(resp_form.status, 403)
+
+    def test_interactive_api_user_project_and_rbac_lifecycle(self):
+        fake_admin = self.portal.load_admin_module()
+        fake_admin.D = self.toolkit_dir
+        fake_admin.B = self.projects_dir
+        fake_admin.C = self.toolkit_dir / "smb.conf"
+        fake_admin.local = True
+        fake_admin.call = mock.MagicMock()
+        fake_admin.group = mock.MagicMock()
+        fake_admin.apply_project_acl = mock.MagicMock()
+        fake_admin.sync = mock.MagicMock()
+        fake_admin.user_exists = mock.MagicMock(return_value=False)
+
+        with (
+            mock.patch.object(self.portal, "load_admin_module", return_value=fake_admin),
+            mock.patch.object(self.portal, "run", return_value="OK"),
+        ):
+            # 1. Create PRJ001, FINANCE, LIBRARY
+            for share in ["1", "FINANCE", "LIBRARY"]:
+                resp, raw = self._request(
+                    "POST",
+                    "/api/action",
+                    body=json.dumps({"action": "project", "project": share}),
+                    headers={
+                        "Authorization": self.auth_header,
+                        "Content-Type": "application/json",
+                        "X-CSRF-Token": self.portal.CSRF,
+                    },
+                )
+                self.assertEqual(resp.status, 200, raw)
+
+            # 2. Validation error surfaces clean user-facing reason (short password)
+            resp_err, raw_err = self._request(
+                "POST",
+                "/api/action",
+                body=json.dumps(
+                    {
+                        "action": "create-user",
+                        "user": "designer01",
+                        "password": "short",
+                        "roles": ["Designer"],
+                    }
+                ),
+                headers={
+                    "Authorization": self.auth_header,
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": self.portal.CSRF,
+                },
+            )
+            self.assertEqual(resp_err.status, 400)
+            self.assertIn("12–128", json.loads(raw_err)["error"])
+
+            # 3. Create user with Designer role + PRJ001 in one step
+            resp_u, raw_u = self._request(
+                "POST",
+                "/api/action",
+                body=json.dumps(
+                    {
+                        "action": "create-user",
+                        "user": "designer01",
+                        "password": "DesignerStrongPassword1!",
+                        "roles": ["Designer"],
+                        "projects": ["PRJ001"],
+                    }
+                ),
+                headers={
+                    "Authorization": self.auth_header,
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": self.portal.CSRF,
+                },
+            )
+            self.assertEqual(resp_u.status, 200, raw_u)
+            st = json.loads(raw_u)["state"]
+            u_entry = st["users"][0]
+            self.assertEqual(u_entry["username"], "designer01")
+            self.assertEqual(
+                u_entry["permissions"],
+                {"PRJ001": "rw", "FINANCE": "none", "LIBRARY": "ro"},
+            )
+
+            # 4. Update roles & projects via interactive modal endpoint (update-user)
+            resp_ed, raw_ed = self._request(
+                "POST",
+                "/api/action",
+                body=json.dumps(
+                    {
+                        "action": "update-user",
+                        "user": "designer01",
+                        "roles": ["Viewer", "Accountant"],
+                        "projects": ["PRJ001"],
+                    }
+                ),
+                headers={
+                    "Authorization": self.auth_header,
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": self.portal.CSRF,
+                },
+            )
+            self.assertEqual(resp_ed.status, 200, raw_ed)
+            perms_after = json.loads(raw_ed)["state"]["users"][0]["permissions"]
+            self.assertEqual(
+                perms_after,
+                {"PRJ001": "ro", "FINANCE": "rw", "LIBRARY": "ro"},
+            )
+
+            # 5. Disable user -> all effective permissions drop to none
+            resp_dis, raw_dis = self._request(
+                "POST",
+                "/api/action",
+                body=json.dumps(
+                    {
+                        "action": "status",
+                        "user": "designer01",
+                        "change": "Disable",
+                    }
+                ),
+                headers={
+                    "Authorization": self.auth_header,
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": self.portal.CSRF,
+                },
+            )
+            self.assertEqual(resp_dis.status, 200, raw_dis)
+            u_dis = json.loads(raw_dis)["state"]["users"][0]
+            self.assertTrue(u_dis["disabled"])
+            self.assertEqual(
+                u_dis["permissions"],
+                {"PRJ001": "none", "FINANCE": "none", "LIBRARY": "none"},
+            )
+
+            # 6. Inspect share endpoint validates share, subdirectories & blocks traversal
+            sub = self.projects_dir / "PRJ001" / "cad"
+            sub.mkdir()
+            (sub / "drawing.dwg").write_bytes(b"CAD-DATA")
+            resp_sh, raw_sh = self._request(
+                "GET",
+                "/api/share?name=PRJ001&path=cad",
+                headers={"Authorization": self.auth_header},
+            )
+            self.assertEqual(resp_sh.status, 200, raw_sh)
+            sh_data = json.loads(raw_sh)["share"]
+            self.assertEqual(sh_data["entries"][0]["name"], "drawing.dwg")
+
+            resp_trav, _ = self._request(
+                "GET",
+                "/api/share?name=PRJ001&path=../../etc",
+                headers={"Authorization": self.auth_header},
+            )
+            self.assertEqual(resp_trav.status, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

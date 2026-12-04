@@ -1,0 +1,25 @@
+services:
+  storage:
+    image: storage-lab-toolkit:latest
+    cap_add:
+      - NET_ADMIN
+    environment:
+      LAB_VPN_ENABLED: "1"
+    ports:
+      - "127.0.0.1:51820:51820/udp"
+    volumes:
+      - wireguard:/etc/wireguard
+
+  vpn-client:
+    image: storage-lab-toolkit:latest
+    build: .
+    entrypoint: ["/usr/local/sbin/lab-vpn", "client-daemon"]
+    cap_add:
+      - NET_ADMIN
+    depends_on:
+      - storage
+    volumes:
+      - wireguard:/wg-shared:ro
+
+volumes:
+  wireguard:

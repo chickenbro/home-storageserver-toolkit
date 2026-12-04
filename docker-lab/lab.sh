@@ -82,6 +82,7 @@ while true; do
 10. Kiem thu backup tu dong (lab rieng)
 11. Khoi dong Lab Windows SMB 445 (neu port trong)
 12. Web Portal (localhost:8080)
+13. Khoi dong Lab kem WireGuard VPN + Web Portal
 0. Thoat
 MENU
     read -rp 'Chon so: ' n || exit
@@ -101,12 +102,39 @@ MENU
         10) bash docker-lab/test-backup.sh ;;
         11) dc -f docker-lab/windows-compose.yaml up -d --build ;;
         12)
-            dc -f docker-lab/portal-compose.yaml up -d --build || continue
-            read -rsp 'Portal password (16+ characters): ' PORTAL_PASSWORD
-            echo
+            if [[ -z ${PORTAL_PASSWORD:-} ]]; then
+                read -rsp 'Portal password (16+ characters): ' PORTAL_PASSWORD
+                echo
+            fi
+            if ((${#PORTAL_PASSWORD} < 16)); then
+                echo 'Mat khau Portal phai tu 16 ky tu tro len.'
+                unset PORTAL_PASSWORD
+                continue
+            fi
             export PORTAL_PASSWORD
-            echo 'Open http://localhost:8080 (admin)'
-            dc_exec -e PORTAL_PASSWORD storage python3 /usr/local/sbin/storage-portal.py
+            dc -f docker-lab/portal-compose.yaml up -d --build || {
+                unset PORTAL_PASSWORD
+                continue
+            }
+            echo 'Web Portal dang chay tai http://localhost:8080 (user: admin)'
+            unset PORTAL_PASSWORD
+            ;;
+        13)
+            if [[ -z ${PORTAL_PASSWORD:-} ]]; then
+                read -rsp 'Portal password (16+ characters): ' PORTAL_PASSWORD
+                echo
+            fi
+            if ((${#PORTAL_PASSWORD} < 16)); then
+                echo 'Mat khau Portal phai tu 16 ky tu tro len.'
+                unset PORTAL_PASSWORD
+                continue
+            fi
+            export PORTAL_PASSWORD
+            dc -f docker-lab/portal-compose.yaml -f docker-lab/vpn-compose.yaml up -d --build || {
+                unset PORTAL_PASSWORD
+                continue
+            }
+            echo 'WireGuard VPN (wg0: 10.10.10.1, UDP 127.0.0.1:51820) + vpn-client + Web Portal (http://localhost:8080) dang chay!'
             unset PORTAL_PASSWORD
             ;;
         0) exit ;;

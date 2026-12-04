@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Storage Server Manager — Home Storage Server Toolkit</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <!-- Top Header Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+          <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"></path>
+          <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"></path>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-text-title">Storage Server Manager</div>
+        <div class="brand-text-sub">Home Storage Server Toolkit</div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="meta-cluster">
+        <span class="online-pill" id="top-online-pill">
+          <span class="online-dot"></span>
+          <span id="top-online-text">Online</span>
+        </span>
+        <span class="meta-sep"></span>
+        <span class="meta-host" id="top-hostname">storage-server</span>
+        <span class="meta-sep"></span>
+        <span class="meta-os" id="top-os">Ubuntu 24.04 LTS</span>
+      </div>
+
+      <div class="actions-wrap">
+        <button type="button" class="icon-btn" id="btn-notifications" aria-label="Notifications" title="Background Jobs & Alerts">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+          </svg>
+          <span class="notif-dot" id="notif-dot"></span>
+        </button>
+        <div class="popover-menu" id="popover-notifications" style="min-width:290px">
+          <div style="padding:6px 10px;font-size:11.5px;font-weight:650;color:var(--text-secondary);border-bottom:1px solid var(--border);margin-bottom:4px">Recent Jobs &amp; Alerts</div>
+          <div id="notif-items-wrap"></div>
+        </div>
+      </div>
+
+      <button type="button" class="icon-btn" data-nav="system-setup" aria-label="System Settings" title="System Setup & RBAC Policy">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+
+      <div class="actions-wrap">
+        <button type="button" class="profile-btn" id="btn-profile-menu">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span>admin</span>
+          <span style="font-size:11px;color:var(--text-secondary)">▾</span>
+        </button>
+        <div class="popover-menu" id="popover-profile">
+          <button type="button" class="popover-item" id="menu-refresh-telemetry">↻ Refresh Live Telemetry</button>
+          <button type="button" class="popover-item" data-quick-action="reconcile">⚡ Reconcile Samba &amp; ACLs</button>
+          <button type="button" class="popover-item" data-nav="logs">📄 View Audit &amp; Job Logs</button>
+          <button type="button" class="popover-item" data-nav="docker-lab">🧊 Runtime &amp; Auth Info</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Body: Sidebar + Main Pane -->
+  <div class="app-body">
+    <aside class="sidebar" aria-label="Primary Sidebar">
+      <div class="nav-section">
+        <button type="button" class="nav-item active" data-nav="dashboard">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+            <span>Dashboard</span>
+          </span>
+        </button>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-group-label">Setup &amp; Configuration</div>
+        <button type="button" class="nav-item" data-nav="guided-setup">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+            <span>Guided Setup</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="system-setup">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
+            <span>System Setup</span>
+          </span>
+          <span class="nav-chevron">›</span>
+        </button>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-group-label">Operations</div>
+        <button type="button" class="nav-item" data-nav="users">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+            <span>Users &amp; Projects</span>
+          </span>
+          <span class="nav-count" id="nav-badge-users">0</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="shares">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+            <span>Storage &amp; Shares</span>
+          </span>
+          <span class="nav-count" id="nav-badge-shares">0</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="vpn">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+            <span>VPN (WireGuard)</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="backup">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+            <span>Backup &amp; Restore</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="snapshots">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+            <span>Snapshots</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="health">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+            <span>System Health</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="logs">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+            <span>Logs</span>
+          </span>
+          <span class="nav-count" id="nav-badge-jobs">0</span>
+        </button>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-group-label">Tools</div>
+        <button type="button" class="nav-item" data-nav="browser">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+            <span>File Browser</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="cockpit">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+            <span>Cockpit</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="docker-lab">
+          <span class="nav-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+            <span>Docker Lab</span>
+          </span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-pane">
+      {{SERVER_BANNER}}
+      {{NOSCRIPT_FALLBACK}}
+
+      <div class="page-head">
+        <div>
+          <h1 id="page-title">Dashboard</h1>
+          <p id="page-subtitle">System status, storage usage, and key services at a glance.</p>
+        </div>
+
+        <div class="actions-wrap">
+          <button type="button" class="btn" id="btn-actions-menu">
+            <span>⚡ Actions</span>
+            <span style="font-size:11px">▾</span>
+          </button>
+          <div class="popover-menu" id="popover-actions">
+            <button type="button" class="popover-item" data-open-modal="create-user">👤 + Create SMB User</button>
+            <button type="button" class="popover-item" data-open-modal="create-project">📁 + Create Project Share</button>
+            <button type="button" class="popover-item" id="act-backup-now">🗄️ Run Restic Backup</button>
+            <button type="button" class="popover-item" data-quick-action="reconcile">🔄 Reconcile Samba &amp; ACLs</button>
+            <button type="button" class="popover-item" data-quick-action="health">📈 Run Health Diagnostics</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW: DASHBOARD -->
+      <section class="view active" id="view-dashboard">
+        <div id="dashboard-root"></div>
+      </section>
+
+      <!-- VIEW: GUIDED SETUP -->
+      <section class="view" id="view-guided-setup">
+        <div id="guided-setup-root"></div>
+      </section>
+
+      <!-- VIEW: SYSTEM SETUP & RBAC REFERENCE -->
+      <section class="view" id="view-system-setup">
+        <div id="system-setup-root"></div>
+      </section>
+
+      <!-- VIEW: USERS & PROJECTS -->
+      <section class="view" id="view-users">
+        <div class="card" style="margin-bottom:16px">
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <input id="user-search-input" type="text" style="min-width:260px" placeholder="Search username, role, or project… (press /)">
+              <div class="segmented">
+                <button type="button" class="seg-btn active" data-user-filter="all">All</button>
+                <button type="button" class="seg-btn" data-user-filter="active">Active</button>
+                <button type="button" class="seg-btn" data-user-filter="disabled">Disabled</button>
+              </div>
+            </div>
+            <div class="toolbar-group">
+              <button type="button" class="btn btn-secondary" data-open-modal="create-project">+ New Share</button>
+              <button type="button" class="btn" data-open-modal="create-user">+ Create User</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Account</th>
+                  <th>Roles</th>
+                  <th>Assigned &amp; Implicit Shares</th>
+                  <th>Status</th>
+                  <th style="text-align:right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="users-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">Effective Access Matrix (Users × Shares)</h2>
+            <button type="button" class="btn btn-secondary btn-sm" data-quick-action="reconcile">Sync Samba &amp; ACLs</button>
+          </div>
+          <div id="live-matrix-wrap"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: STORAGE & SHARES -->
+      <section class="view" id="view-shares">
+        <div class="card" style="margin-bottom:16px">
+          <div class="toolbar" style="margin-bottom:0">
+            <div class="toolbar-group">
+              <button type="button" class="btn" id="quick-prj-btn" data-quick-project="PRJ001">+ Create PRJ001</button>
+              <button type="button" class="btn btn-secondary" id="quick-finance-btn" data-quick-project="FINANCE">+ Create FINANCE</button>
+              <button type="button" class="btn btn-secondary" id="quick-library-btn" data-quick-project="LIBRARY">+ Create LIBRARY</button>
+            </div>
+            <form id="inline-create-project-form" class="toolbar-group">
+              <input id="inline-project-id" placeholder="Custom ID (e.g. PRJ010 or 10)" required>
+              <button type="submit" class="btn btn-secondary">Create Share</button>
+            </form>
+          </div>
+        </div>
+        <div id="projects-grid"></div>
+      </section>
+
+      <!-- VIEW: VPN (WIREGUARD) -->
+      <section class="view" id="view-vpn">
+        <div id="vpn-root"></div>
+      </section>
+
+      <!-- VIEW: BACKUP & RESTORE -->
+      <section class="view" id="view-backup">
+        <div id="backup-root"></div>
+      </section>
+
+      <!-- VIEW: SNAPSHOTS -->
+      <section class="view" id="view-snapshots">
+        <div id="snapshots-root"></div>
+      </section>
+
+      <!-- VIEW: SYSTEM HEALTH -->
+      <section class="view" id="view-health">
+        <div id="health-root"></div>
+      </section>
+
+      <!-- VIEW: LOGS -->
+      <section class="view" id="view-logs">
+        <div id="logs-root"></div>
+      </section>
+
+      <!-- VIEW: FILE BROWSER -->
+      <section class="view" id="view-browser">
+        <div id="browser-root"></div>
+      </section>
+
+      <!-- VIEW: COCKPIT -->
+      <section class="view" id="view-cockpit">
+        <div id="cockpit-root"></div>
+      </section>
+
+      <!-- VIEW: DOCKER LAB -->
+      <section class="view" id="view-docker-lab">
+        <div id="docker-lab-root"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Interactive Modal -->
+  <div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modal-title">Action</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer" id="modal-footer"></div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script type="application/json" id="initial-state">{{BOOT_JSON}}</script>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Home Storage Server Toolkit
 
-> **Hai menu server:** `sudo bash setup.sh` dùng cho cài đặt/cấu hình (1–11, 14, 15, 20). `sudo bash operation.sh` dùng cho vận hành (5, 12, 13, 16–19, 21). Chuyển sang operation.sh trước khi tạo user/project, backup, restore hoặc verify. Menu 5 VPN có ở cả hai. install.sh chỉ là wrapper tương thích cũ.
+> **Hai menu server:** `sudo bash setup.sh` (1–14) để cài đặt; `sudo bash operation.sh` (1–8) để vận hành. VPN: setup 6 hoặc operation 2. install.sh là wrapper cũ.
 
 Bộ cài đặt tương tác cho Ubuntu Server 24.04 LTS chuyên dụng, phục vụ 5–8 người dùng CAD/3D. Baseline toolkit v5; tài liệu được chuẩn hóa. Chưa nghiệm thu trên phần cứng thật.
 

@@ -14,6 +14,8 @@ while true; do
 6. Dung lab (giu du lieu)
 7. Xoa lab va volume (mat du lieu lab)
 8. Kiem tra trang thai
+9. Backup / Google Drive / Restore
+10. Kiem thu backup tu dong (lab rieng)
 0. Thoat
 MENU
  read -rp 'Chon so: ' n || exit
@@ -26,6 +28,8 @@ MENU
  6) dc down;;
  7) read -rp 'Nhap DELETE-LAB: ' a; [[ $a == DELETE-LAB ]] && dc down -v;;
  8) dc ps;;
+ 9) dc exec storage lab-backup;;
+ 10) bash docker-lab/test-backup.sh;;
  0) exit;;
  *) echo 'Chon lai';;
  esac

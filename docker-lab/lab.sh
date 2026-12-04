@@ -17,6 +17,7 @@ while true; do
 9. Backup / Google Drive / Restore
 10. Kiem thu backup tu dong (lab rieng)
 11. Khoi dong Lab Windows SMB 445 (neu port trong)
+12. Web Portal (localhost:8080)
 0. Thoat
 MENU
  read -rp 'Chon so: ' n || exit
@@ -32,6 +33,14 @@ MENU
  9) dc exec storage lab-backup;;
  10) bash docker-lab/test-backup.sh;;
  11) dc -f docker-lab/windows-compose.yaml up -d --build;;
+ 12)
+   dc -f docker-lab/portal-compose.yaml up -d --build || continue
+   read -rsp 'Portal password (16+ characters): ' PORTAL_PASSWORD; echo
+   export PORTAL_PASSWORD
+   echo 'Open http://localhost:8080 (admin)'
+   dc exec -e PORTAL_PASSWORD storage python3 /usr/local/sbin/storage-portal.py
+   unset PORTAL_PASSWORD
+   ;;
  0) exit;;
  *) echo 'Chon lai';;
  esac

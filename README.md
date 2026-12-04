@@ -20,3 +20,7 @@ Bộ cài đặt tương tác cho Ubuntu Server 24.04 LTS chuyên dụng, phục
 - [Hướng dẫn tổng thể](GUIDE.md)
 
 Không commit token, mật khẩu, private key hoặc dữ liệu khách hàng. Không dùng installer trên máy có dịch vụ Samba/firewall hiện hữu mà chưa đánh giá migration.
+
+## Windows client setup
+- [Employee installation and daily usage](client-setup/README.md)
+- Double-click `client-setup/install.cmd`, import individual VPN config, activate VPN, then run `connect-storage.cmd` as normal user.

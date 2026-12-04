@@ -16,13 +16,6 @@ for ds in "${roots[@]}"; do
     zfs snapshot -r "$ds@$stamp"
 done
 
-mapfile -t snap_mounts < <(zfs list -H -o name,mountpoint -r "${roots[@]}")
-for row in "${snap_mounts[@]}"; do
-    IFS=$'\t' read -r _ mp <<<"$row"
-    [[ $mp == /* ]] || exit 1
-    stat "$mp/.zfs/snapshot/$stamp" >/dev/null
-done
-
 extra_paths=()
 for p in /var/lib/toolkit /var/lib/samba /etc/samba /etc/wireguard /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/duckdns /etc/nut /etc/nftables.d; do
     if [[ -e $p ]]; then
@@ -46,7 +39,7 @@ while IFS=$'\t' read -r ds mp; do
     [[ $mp == /* ]] || exit 1
     dest="$base/${ds//\//_}"
     mkdir -p "$dest"
-    mount --bind "$mp/.zfs/snapshot/$stamp" "$dest"
+    mount -t zfs -o ro "$ds@$stamp" "$dest"
 done < <(zfs list -H -o name,mountpoint -r "${roots[@]}")
 restic backup "$base" "${extra_paths[@]}"
 INNER

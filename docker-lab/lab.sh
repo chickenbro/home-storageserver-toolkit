@@ -16,6 +16,7 @@ while true; do
 8. Kiem tra trang thai
 9. Backup / Google Drive / Restore
 10. Kiem thu backup tu dong (lab rieng)
+11. Khoi dong Lab Windows SMB 445 (neu port trong)
 0. Thoat
 MENU
  read -rp 'Chon so: ' n || exit
@@ -30,6 +31,7 @@ MENU
  8) dc ps;;
  9) dc exec storage lab-backup;;
  10) bash docker-lab/test-backup.sh;;
+ 11) dc -f docker-lab/windows-compose.yaml up -d --build;;
  0) exit;;
  *) echo 'Chon lai';;
  esac

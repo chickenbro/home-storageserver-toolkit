@@ -6,7 +6,13 @@ source /etc/os-release
 [[ ${STORAGE_BACKEND:-} != local && ! -e /.dockerenv && ! -e /run/.containerenv ]] || { echo 'Host only'; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y xfce4 lightdm
+apt-get install -y xfce4 xfce4-terminal dbus-x11 lightdm lightdm-gtk-greeter
+install -d -m 755 /etc/lightdm/lightdm.conf.d
+cat >/etc/lightdm/lightdm.conf.d/60-xfce.conf <<'EOF'
+[Seat:*]
+user-session=xfce
+greeter-session=lightdm-gtk-greeter
+EOF
 if [[ ${1:-} == --desktop-only ]]; then exit 0; fi
 [[ ${1:-} == --teamviewer ]] || { echo 'Use --desktop-only or --teamviewer'; exit 2; }
 [[ $(dpkg --print-architecture) == amd64 ]] || { echo 'TeamViewer installer requires amd64'; exit 1; }

@@ -81,6 +81,23 @@
     return d.innerHTML;
   }
 
+  function copyText(str) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(str).catch(() => {});
+      return;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = str;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+    } catch (_) {}
+    ta.remove();
+  }
+
   function fmtBytes(bytes) {
     const n = Number(bytes) || 0;
     if (n < 1024) return n + " B";
@@ -1428,7 +1445,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
           pw.type = "text";
           $("#cu-show", body).textContent = "Hide";
           upd();
-          navigator.clipboard?.writeText(pw.value).catch(() => {});
+          copyText(pw.value);
           toast("Generated 20-char password (copied)", "info");
         });
         $("#cu-save", footer).addEventListener("click", async (e) => {
@@ -1499,7 +1516,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         $("#rp-gen", body).addEventListener("click", () => {
           pw.value = generateStrongPassword();
           pw.type = "text";
-          navigator.clipboard?.writeText(pw.value).catch(() => {});
+          copyText(pw.value);
           toast("Generated password (copied)", "info");
         });
         $("#rp-save", footer).addEventListener("click", async (e) => {
@@ -1629,7 +1646,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         <button type="button" class="btn" id="vpn-copy-conf">Copy .conf</button>
       `;
       $("#vpn-copy-conf", modalFooter).addEventListener("click", () => {
-        navigator.clipboard?.writeText(data.config).catch(() => {});
+        copyText(data.config);
         toast("Copied WireGuard config to clipboard", "info");
       });
     } catch (err) {
@@ -1745,7 +1762,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       return;
     }
     if (el.dataset.copy) {
-      navigator.clipboard?.writeText(el.dataset.copy).catch(() => {});
+      copyText(el.dataset.copy);
       toast("Copied: " + el.dataset.copy, "info");
       return;
     }

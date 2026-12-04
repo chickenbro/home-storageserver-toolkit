@@ -1128,14 +1128,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def allowed_hosts(self):
         port = getattr(self.server, "server_port", PORT)
-        return {
+        hosts = {
             f"localhost:{port}",
             f"127.0.0.1:{port}",
             "localhost:8080",
             "127.0.0.1:8080",
         }
+        extra = os.environ.get("PORTAL_ALLOWED_HOSTS", "")
+        for item in extra.split(","):
+            val = item.strip()
+            if val:
+                hosts.add(val if ":" in val else f"{val}:{port}")
+        return hosts
+
+    def allowed_client_ip(self):
+        import ipaddress
+
+        try:
+            addr = ipaddress.ip_address(self.client_address[0])
+            if addr in ipaddress.ip_network("10.10.10.0/24"):
+                return False
+            return addr.is_loopback or addr.is_private
+        except ValueError:
+            return False
 
     def allowed(self, want_json=False):
+        if not self.allowed_client_ip():
+            if want_json:
+                self.respond_json({"ok": False, "error": "Forbidden network"}, 403)
+            else:
+                self.respond_html("Forbidden network", 403)
+            return False
         if self.headers.get("Host") not in self.allowed_hosts():
             if want_json:
                 self.respond_json({"ok": False, "error": "Invalid host header"}, 403)
@@ -1268,7 +1291,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     validate_startup()
-    bind_host = "0.0.0.0" if LAB else "127.0.0.1"
+    default_bind = "0.0.0.0" if LAB else "127.0.0.1"
+    bind_host = os.environ.get("PORTAL_BIND", default_bind).strip() or default_bind
     ThreadingHTTPServer((bind_host, PORT), Handler).serve_forever()
 
 

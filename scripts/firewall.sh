@@ -24,7 +24,7 @@ table inet storage_guard {
  udp sport 67 udp dport 68 accept
  udp dport 51820 accept
  ip saddr $lan tcp dport 445 accept
- ip saddr $admin tcp dport {22,9090} accept
+ ip saddr $admin tcp dport {22,8080,9090} accept
  }
  chain forward {
  type filter hook forward priority -10; policy accept;

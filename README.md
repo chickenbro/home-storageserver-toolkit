@@ -3,6 +3,8 @@
 Bộ cài đặt tương tác cho Ubuntu Server 24.04 LTS chuyên dụng, phục vụ 5–8 người dùng CAD/3D. Baseline toolkit v5; tài liệu được chuẩn hóa. Chưa nghiệm thu trên phần cứng thật.
 
 ## Bắt đầu
+**Cài đặt từ máy trắng hoặc chưa có kinh nghiệm:** [Greenfield Setup — hướng dẫn tiếng Việt từ A đến Z](docs/GREENFIELD-SETUP.md).
+
 1. Đọc [hướng dẫn triển khai](GUIDE.md) và [an toàn ổ đĩa](docs/01-disk-safety.md).
 2. Sao lưu dữ liệu cũ, chuẩn bị console trực tiếp, DuckDNS, Google Drive và quyền router.
 3. Chạy `sudo bash install.sh`, chọn 20 để inventory, sau đó 14 để guided setup.

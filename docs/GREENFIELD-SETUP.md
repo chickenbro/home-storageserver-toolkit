@@ -179,3 +179,11 @@ Menu operation 3, kiểm tra từng PASS/FAIL. Reboot server, thử lại VPN t�
 | Mất kết nối admin | Dùng console tại server, không mở firewall toàn bộ |
 
 Không đưa dữ liệu sản xuất vào trước khi nghiệm thu. Hướng dẫn này không thay thế hỗ trợ kỹ thuật ở các bước phá hủy dữ liệu, router đặc thù hoặc lỗi phần cứng. Giao diện Ubuntu/router/rclone có thể khác theo phiên bản.
+
+### TeamViewer Host (quản trị từ xa, tùy chọn)
+
+Trên Ubuntu 24.04 amd64, chạy `sudo bash setup.sh` → 11 → 2 (XFCE + TeamViewer Host), hoặc Web Portal → Guided Setup → TeamViewer Host → Run → xác nhận. Chọn 11 → 1 nếu chỉ cần XFCE. Docker Lab không cài TeamViewer.
+
+Sau khi cài, đăng nhập desktop bằng tài khoản Linux admin (không phải root), mở TeamViewer Host, chấp nhận điều khoản và gán thiết bị vào tài khoản TeamViewer của công ty. Bật MFA, Easy Access chỉ cho tài khoản quản trị được phép, giới hạn allowlist và tắt mật khẩu ngẫu nhiên nếu không cần. Không lưu thông tin đăng nhập vào Git. Cần giấy phép thương mại phù hợp. Không bật auto-login desktop và không mở port router cho TeamViewer. WireGuard của nhân viên vẫn chỉ dùng SMB.
+
+Kiểm tra `systemctl is-active teamviewerd`, kết nối từ mạng ngoài, reboot và kiểm tra lại truy cập tại màn hình đăng nhập. Portal vẫn chỉ localhost:8080; mở browser trên desktop từ phiên TeamViewer. Nếu không cần remote admin, không cài Host hoặc chạy `sudo systemctl disable --now teamviewerd`. Việc gán tài khoản và kiểm thử thực tế phải làm thủ công.

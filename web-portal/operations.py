@@ -70,6 +70,34 @@ def run_job(action, f):
         remote="labdrive:" if LAB else env["RESTIC_REPOSITORY"].split(":")[1]+":"
         return command(["rclone","about",remote],env)
     if LAB: raise ValueError("Production only")
+    if action=="disk-create":
+        import importlib.util
+        spec=importlib.util.spec_from_file_location("disk_tool",ROOT/"scripts/storage.py")
+        disk=importlib.util.module_from_spec(spec);spec.loader.exec_module(disk)
+        kind=one("kind")
+        if kind not in ("mirror","raidz1","archive"): raise ValueError("Invalid pool type")
+        pool="archive" if kind=="archive" else "storage"
+        if one("confirm")!="ERASE-"+pool: raise ValueError("Confirmation required")
+        selected=f.get("disk",[])
+        count={"mirror":2,"raidz1":3,"archive":1}[kind]
+        if len(set(selected))!=count or len(selected)!=count: raise ValueError("Wrong number of disks")
+        inventory=disk.inventory()
+        paths=[]
+        for serial in selected:
+            matches=[d for d in inventory if d.get("serial")==serial]
+            if len(matches)!=1 or not disk.eligible(matches[0]) or not disk.ids(matches[0]): raise ValueError("Disk locked or ambiguous")
+            paths.append(disk.ids(matches[0])[0])
+        if subprocess.run(["zpool","list",pool],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0: raise ValueError("Pool already exists")
+        for path in paths: command(["smartctl","-H",path])
+        fresh=disk.inventory()
+        for serial,path in zip(selected,paths):
+            matches=[d for d in fresh if d.get("serial")==serial]
+            if len(matches)!=1 or not disk.eligible(matches[0]) or path not in disk.ids(matches[0]): raise ValueError("Disk changed")
+        result=command(["zpool","create","-o","ashift=12","-O","compression=lz4","-O","mountpoint=/"+pool,pool]+([] if kind=="archive" else [kind])+paths)
+        if pool=="storage":
+            command(["zpool","set","autotrim=on",pool])
+            command(["zfs","create","-o","acltype=posixacl","-o","xattr=sa","storage/projects"])
+        return result+command(["zpool","status",pool])
     if action=="packages":
         return command(["bash",str(ROOT/"scripts/packages.sh")])
     if action=="firewall":
@@ -120,7 +148,7 @@ def run_job(action, f):
     if action=="vpn-status": return command(["wg","show","wg0","peers"])+command(["wg","show","wg0","latest-handshakes"])
     raise ValueError("Unsupported operation")
 
-ACTIONS={"packages","firewall","samba","duckdns","vpn-init","snapshot-setup","monitor-setup","cockpit","desktop","ups","drive-setup","lab-init","snapshots","check","restore","lab-backup","drive-check","vpn-add","vpn-revoke","archive","verify","inventory","vpn-status"}
+ACTIONS={"disk-create","packages","firewall","samba","duckdns","vpn-init","snapshot-setup","monitor-setup","cockpit","desktop","ups","drive-setup","lab-init","snapshots","check","restore","lab-backup","drive-check","vpn-add","vpn-revoke","archive","verify","inventory","vpn-status"}
 
 def submit(action, fields):
     with LOCK:

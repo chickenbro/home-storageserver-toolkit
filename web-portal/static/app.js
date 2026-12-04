@@ -626,7 +626,10 @@
           return `
             <tr>
               <td>
-                <div class="mono" style="font-weight:650;color:#ffffff">${escHtml(u.username)}</div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span class="mono" style="font-weight:650;color:#ffffff">${escHtml(u.username)}</span>
+                  ${u.has_vpn_peer ? '<span class="badge badge-info" title="WireGuard profile ' + escHtml(u.username) + '.conf ready">VPN</span>' : ""}
+                </div>
                 <div style="font-size:11.5px;color:var(--text-muted)">${u.rw_count} RW • ${u.ro_count} RO</div>
               </td>
               <td><div class="pill-list">${rolesHtml}</div></td>
@@ -639,6 +642,7 @@
               <td>${u.disabled ? '<span class="badge badge-disabled">Disabled</span>' : '<span class="badge badge-active">Active</span>'}</td>
               <td>
                 <div class="row-actions">
+                  ${!u.disabled ? `<button type="button" class="btn btn-sm" data-kit-user="${escHtml(u.username)}" title="Download VPN + 1-Click Mount ZIP for Windows &amp; macOS">📦 Client Kit</button>` : ""}
                   <button type="button" class="btn btn-secondary btn-sm" data-edit-user="${escHtml(u.username)}">Edit Access</button>
                   <button type="button" class="btn btn-secondary btn-sm" data-pw-user="${escHtml(u.username)}">Password</button>
                   <button type="button" class="btn ${u.disabled ? "btn-secondary" : "btn-danger"} btn-sm" data-toggle-user="${escHtml(u.username)}" data-disabled="${u.disabled ? "1" : "0"}">
@@ -902,7 +906,12 @@
                     ${
                       p.has_conf
                         ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-conf="${escHtml(p.name)}">📱 QR / View</button>
-                           <a class="btn btn-sm" style="text-decoration:none" href="/api/vpn-config?peer=${encodeURIComponent(p.name)}&download=1" download="${escHtml(p.name)}.conf">⬇ .conf</a>`
+                           <a class="btn btn-secondary btn-sm" style="text-decoration:none" href="/api/vpn-config?peer=${encodeURIComponent(p.name)}&download=1" download="${escHtml(p.name)}.conf">⬇ .conf</a>
+                           ${
+                             S.users.some((u) => u.username === p.name && !u.disabled)
+                               ? `<a class="btn btn-sm" style="text-decoration:none" href="/api/client-kit?user=${encodeURIComponent(p.name)}&peer=${encodeURIComponent(p.name)}" download="${escHtml(p.name)}-storage-kit.zip" title="Download VPN + 1-Click Windows/macOS Mount ZIP">📦 Kit (.zip)</a>`
+                               : ""
+                           }`
                         : ""
                     }
                     <button type="button" class="btn btn-danger btn-sm" data-vpn-revoke="${escHtml(p.name)}">Revoke</button>
@@ -1426,6 +1435,29 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
 
   function showCreateUserModal() {
     const stdProjects = S.projects.map((p) => p.id).filter((id) => id !== "FINANCE" && id !== "LIBRARY");
+    const vpn = S.vpn || { enabled: false, next_octet: 3, default_endpoint: "" };
+    const vpnSectionHtml = vpn.enabled
+      ? `
+        <div class="preview-box" style="margin-top:4px">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:#ffffff">
+            <input type="checkbox" id="cu-vpn" checked>
+            <span>Auto-create WireGuard VPN &amp; Client Onboarding Kit (.zip)</span>
+          </label>
+          <div id="cu-vpn-opts" style="display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:10px">
+            <input id="cu-vpn-host" value="${escHtml(vpn.default_endpoint || "")}" placeholder="${S.lab ? "127.0.0.1" : "office.duckdns.org"}">
+            <input id="cu-vpn-octet" type="number" min="2" max="254" value="${vpn.next_octet || 3}" style="width:92px" title="Tunnel IP 10.10.10.X">
+            ${
+              !S.lab
+                ? `<select id="cu-vpn-scope" style="grid-column:1 / -1">
+                     <option value="storage">VPN Mode: Storage Only (10.10.10.1:445 — Employee)</option>
+                     <option value="lan">VPN Mode: Admin Full LAN + Portal (192.168.1.0/24)</option>
+                   </select>`
+                : ""
+            }
+          </div>
+        </div>
+      `
+      : "";
     openModal(
       "Create SMB User",
       `
@@ -1455,15 +1487,38 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
           <div style="font-size:11px;font-weight:650;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase">Effective Access Preview</div>
           <div class="pill-list" data-access-preview></div>
         </div>
+        ${vpnSectionHtml}
       `,
       `
         <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
-        <button type="button" class="btn" id="cu-save">Create User</button>
+        <button type="button" class="btn" id="cu-save">Create User &amp; Build Kit</button>
       `,
       (body, footer) => {
         bindAccessPreview(body);
         const pw = $("#cu-pw", body);
         const hint = $("#cu-len", body);
+        const vpnCb = $("#cu-vpn", body);
+        const vpnOpts = $("#cu-vpn-opts", body);
+        const vpnScopeSel = $("#cu-vpn-scope", body);
+        let scopeManuallyChanged = false;
+        if (vpnScopeSel) {
+          vpnScopeSel.addEventListener("change", () => {
+            scopeManuallyChanged = true;
+          });
+          body.addEventListener("change", (ev) => {
+            if (ev.target && ev.target.name === "roles" && !scopeManuallyChanged) {
+              const checkedRoles = $$("input[name='roles']:checked", body).map((i) => i.value);
+              vpnScopeSel.value = checkedRoles.some((r) => r === "System Admin" || r === "Director")
+                ? "lan"
+                : "storage";
+            }
+          });
+        }
+        if (vpnCb && vpnOpts) {
+          vpnCb.addEventListener("change", () => {
+            vpnOpts.style.display = vpnCb.checked ? "grid" : "none";
+          });
+        }
         const upd = () => {
           hint.textContent = pw.value.length + " chars " + (pw.value.length >= 12 ? "✓ Valid" : "(min 12)");
           hint.style.color = pw.value.length >= 12 ? "var(--green)" : "var(--text-muted)";
@@ -1484,10 +1539,133 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         });
         $("#cu-save", footer).addEventListener("click", async (e) => {
           const user = $("#cu-user", body).value.trim();
+          const createdPw = pw.value;
           const roles = $$("input[name='roles']:checked", body).map((i) => i.value);
           const projects = $$("input[name='projects']:checked", body).map((i) => i.value);
-          await apiAction({ action: "create-user", user, password: pw.value, roles, projects }, e.currentTarget);
-          closeModal();
+          const payload = { action: "create-user", user, password: createdPw, roles, projects };
+          if (vpnCb && vpnCb.checked) {
+            payload.create_vpn = "1";
+            payload.vpn_hostname = ($("#cu-vpn-host", body)?.value || "").trim();
+            payload.vpn_octet = ($("#cu-vpn-octet", body)?.value || "").trim();
+            payload.vpn_scope = ($("#cu-vpn-scope", body)?.value || "storage").trim();
+          }
+          await apiAction(payload, e.currentTarget);
+          showClientKitModal(user, createdPw);
+        });
+      }
+    );
+  }
+
+  function showClientKitModal(username, newlySetPassword = "") {
+    const u = S.users.find((x) => x.username === username);
+    if (!u) return;
+    const vpn = S.vpn || { enabled: false, peers: [], next_octet: 3, default_endpoint: "" };
+    const availPeers = (vpn.peers || []).filter((p) => p.has_conf);
+    const matchingPeer = availPeers.find((p) => p.name === username);
+    const selectedDefaultPeer = matchingPeer ? matchingPeer.name : "";
+
+    const shareBadges = S.projects
+      .map((p) => {
+        const m = u.permissions[p.id];
+        if (m !== "rw" && m !== "ro") return "";
+        return `<span class="badge ${m === "rw" ? "badge-rw" : "badge-ro"} mono">${escHtml(p.id)}: ${m.toUpperCase()}</span>`;
+      })
+      .filter(Boolean)
+      .join(" ");
+
+    const credBanner = newlySetPassword
+      ? `
+        <div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <strong>✅ User <span class="mono">${escHtml(username)}</span> is ready!</strong><br>
+            <span style="font-size:12.5px">Send this <span class="mono">.zip</span> kit + SMB password to the user.</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="ck-copy-creds">📋 Copy Credentials</button>
+        </div>
+      `
+      : "";
+
+    const peerOptions = [
+      ...(matchingPeer
+        ? []
+        : ['<option value="__none__">— Mount Scripts Only (No VPN .conf yet) —</option>']),
+      ...availPeers.map(
+        (p) =>
+          `<option value="${escHtml(p.name)}" ${p.name === selectedDefaultPeer ? "selected" : ""}>${escHtml(p.name)}.conf (${escHtml(p.allowed_ips)} — ${p.scope === "lan" ? "Admin LAN" : "Storage Only"})</option>`
+      ),
+      ...(matchingPeer
+        ? ['<option value="__none__">— Mount Scripts Only (Exclude VPN .conf) —</option>']
+        : []),
+    ].join("");
+
+    const quickCreateVpnHtml =
+      !matchingPeer && vpn.enabled
+        ? `
+          <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <span style="font-size:12px;color:var(--amber)">No <span class="mono">${escHtml(username)}.conf</span> tunnel exists yet.</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="ck-gen-vpn">⚡ Auto-Create ${escHtml(username)}.conf Now</button>
+          </div>
+        `
+        : "";
+
+    openModal(
+      "Client Onboarding Kit (.zip) — " + username,
+      `
+        ${credBanner}
+        <div class="field">
+          <label for="ck-peer">Bundled WireGuard VPN Profile</label>
+          <select id="ck-peer">${peerOptions}</select>
+          ${quickCreateVpnHtml}
+        </div>
+        <div class="preview-box">
+          <div style="font-size:11px;font-weight:650;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase">Authorized Shares Mapped on Double-Click</div>
+          <div class="pill-list">${shareBadges || '<span style="font-size:12.5px;color:var(--text-muted)">No SMB shares currently assigned (dynamic discovery enabled).</span>'}</div>
+        </div>
+        <div class="preview-box" style="font-size:12.5px;color:var(--text-secondary);line-height:1.65">
+          <div style="font-size:11px;font-weight:650;color:#ffffff;margin-bottom:4px;text-transform:uppercase">Included in <span class="mono">${escHtml(username)}-storage-kit.zip</span></div>
+          <div>• <span class="mono">1-VPN-WireGuard/</span> — Split-tunnel <span class="mono">.conf</span> + mobile QR <span class="mono">.svg</span></div>
+          <div>• <span class="mono">2-Windows/Mount-Storage-Windows.bat</span> — 1-click check VPN, save Credential Manager, map persistent <span class="mono">Z:/Y:/X:</span> drives &amp; Desktop shortcut</div>
+          <div>• <span class="mono">3-macOS/1-Click-Open-Storage.inetloc</span> &amp; <span class="mono">Mount-All-Shares.command</span> — Native Finder Keychain mounter</div>
+          <div>• <span class="mono">HUONG-DAN-KET-NOI.txt</span> — Step-by-step Vietnamese guide for Windows &amp; macOS</div>
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Close</button>
+        <a class="btn" id="ck-download-link" style="text-decoration:none" href="/api/client-kit?user=${encodeURIComponent(username)}${selectedDefaultPeer ? "&peer=" + encodeURIComponent(selectedDefaultPeer) : "&peer=__none__"}" download="${escHtml(username)}-storage-kit.zip">⬇ Download ${escHtml(username)}-storage-kit.zip</a>
+      `,
+      (body, footer) => {
+        const peerSel = $("#ck-peer", body);
+        const dlLink = $("#ck-download-link", footer);
+        const syncHref = () => {
+          const val = peerSel.value;
+          dlLink.href =
+            "/api/client-kit?user=" +
+            encodeURIComponent(username) +
+            "&peer=" +
+            encodeURIComponent(val);
+        };
+        peerSel.addEventListener("change", syncHref);
+        syncHref();
+
+        $("#ck-copy-creds", body)?.addEventListener("click", () => {
+          const srv = S.lab && !vpn.enabled ? "127.0.0.1" : "10.10.10.1";
+          const txt = `Storage Server: \\\\${srv}\nUsername: ${username}\nSMB Password: ${newlySetPassword}`;
+          copyText(txt);
+          toast("Copied credentials summary to clipboard", "info");
+        });
+
+        $("#ck-gen-vpn", body)?.addEventListener("click", async (ev) => {
+          await apiAction(
+            {
+              action: "vpn-add",
+              peer: username,
+              octet: String(vpn.next_octet || 3),
+              hostname: vpn.default_endpoint || (S.lab ? "127.0.0.1" : ""),
+              scope: "storage",
+            },
+            ev.currentTarget
+          );
+          showClientKitModal(username, newlySetPassword);
         });
       }
     );
@@ -1760,9 +1938,11 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
              <span style="font-size:12px;font-weight:600;color:#0f172a">Scan in WireGuard Mobile App (iOS / Android)</span>
            </div>`
         : "";
+      const allowedMatch = data.config.match(/^AllowedIPs\s*=\s*(.+)$/m);
+      const allowedText = allowedMatch ? allowedMatch[1].trim() : "10.10.10.1/32";
       modalBody.innerHTML = `
         <div class="banner">
-          Strict split-tunnel profile (<span class="mono">AllowedIPs = 10.10.10.1/32</span>). Scan the QR code on mobile or download <span class="mono">${escHtml(peerName)}.conf</span> for PC/Mac.
+          Split-tunnel profile (<span class="mono">AllowedIPs = ${escHtml(allowedText)}</span>). Scan the QR code on mobile or download <span class="mono">${escHtml(peerName)}.conf</span> for PC/Mac.
         </div>
         ${qrBlock}
         <pre class="console" id="vpn-conf-pre">${escHtml(data.config)}</pre>
@@ -1866,6 +2046,10 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     }
     if (el.dataset.openModal === "create-project") {
       showCreateProjectModal();
+      return;
+    }
+    if (el.dataset.kitUser) {
+      showClientKitModal(el.dataset.kitUser);
       return;
     }
     if (el.dataset.editUser) {

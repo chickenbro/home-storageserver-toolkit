@@ -5,6 +5,7 @@ COPY admin.py /usr/local/sbin/storage-admin
 COPY docker-lab/backup.sh /usr/local/sbin/lab-backup
 COPY docker-lab/vpn.sh /usr/local/sbin/lab-vpn
 COPY web-portal/operations.py /usr/local/sbin/operations.py
+COPY web-portal/onboarding.py /usr/local/sbin/onboarding.py
 COPY web-portal/server.py /usr/local/sbin/storage-portal.py
 COPY web-portal/static /usr/local/share/storage-portal/static
 COPY entrypoint.sh /entrypoint.sh

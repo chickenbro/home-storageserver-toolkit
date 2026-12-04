@@ -26,6 +26,7 @@ _HERE = pathlib.Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+import onboarding as onboardlib  # noqa: E402
 import operations as opslib  # noqa: E402
 
 LAB = os.getenv("STORAGE_BACKEND") == "local"
@@ -33,6 +34,8 @@ PORT = int(os.environ.get("PORTAL_PORT", "8080"))
 STATE = pathlib.Path("/var/lib/toolkit/state.json")
 AUDIT_LOG = pathlib.Path("/var/lib/toolkit/audit.log")
 PROJECTS_DIR = pathlib.Path("/storage/projects")
+WG_CLIENTS_DIR = pathlib.Path("/etc/wireguard/clients")
+CLIENT_EXTRAS_DIR = pathlib.Path("/var/lib/toolkit/client-extras")
 STATIC_DIR = (
     _HERE / "static"
     if (_HERE / "static").is_dir()
@@ -681,17 +684,18 @@ def vpn_telemetry():
     }
 
 
-def read_vpn_config(peer_name):
+def read_vpn_config(peer_name, audit=True):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", peer_name or ""):
         raise ValueError("Invalid peer name")
-    conf_file = pathlib.Path("/etc/wireguard/clients") / f"{peer_name}.conf"
+    conf_file = WG_CLIENTS_DIR / f"{peer_name}.conf"
     if not conf_file.is_file():
         raise ValueError(f"Configuration for '{peer_name}' not found")
-    append_audit(f"Exported WireGuard client config for '{peer_name}'")
+    if audit:
+        append_audit(f"Exported WireGuard client config for '{peer_name}'")
     return conf_file.read_text(encoding="utf-8")
 
 
-def render_qr_data_uri(conf_text):
+def render_qr_svg(conf_text):
     if not shutil.which("qrencode"):
         return ""
     res = subprocess.run(
@@ -704,8 +708,56 @@ def render_qr_data_uri(conf_text):
     )
     if res.returncode != 0 or not res.stdout:
         return ""
-    b64 = base64.b64encode(res.stdout.encode("utf-8")).decode("ascii")
+    return res.stdout
+
+
+def render_qr_data_uri(conf_text):
+    svg = render_qr_svg(conf_text)
+    if not svg:
+        return ""
+    b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     return f"data:image/svg+xml;base64,{b64}"
+
+
+def build_user_kit_bytes(username, requested_peer=""):
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", username or ""):
+        raise ValueError("Invalid username")
+    db = state()
+    if username not in db["users"]:
+        raise ValueError(f"Unknown user '{username}'")
+    uobj = db["users"][username]
+    if uobj.get("disabled"):
+        raise ValueError(f"Cannot export onboarding kit for disabled user '{username}'")
+
+    peer_name = ""
+    conf_text = ""
+    if requested_peer and requested_peer != "__none__":
+        conf_text = read_vpn_config(requested_peer, audit=False)
+        peer_name = requested_peer
+    elif requested_peer != "__none__" and (WG_CLIENTS_DIR / f"{username}.conf").is_file():
+        conf_text = read_vpn_config(username, audit=False)
+        peer_name = username
+
+    qr_svg = render_qr_svg(conf_text) if conf_text else ""
+    vpn_enabled = pathlib.Path("/etc/wireguard/wg0.conf").is_file() or bool(peer_name)
+    server_ip = "10.10.10.1" if (vpn_enabled or not LAB) else "127.0.0.1"
+
+    zip_bytes = onboardlib.build_client_kit_zip(
+        username=username,
+        user_record=uobj,
+        projects_list=list(db["projects"]),
+        project_meta=db.get("project_meta"),
+        compute_mode_fn=compute_mode,
+        server_ip=server_ip,
+        peer_name=peer_name,
+        conf_text=conf_text,
+        qr_svg=qr_svg,
+        extras_dir=CLIENT_EXTRAS_DIR,
+    )
+    append_audit(
+        f"Exported client onboarding kit (.zip) for '{username}' (peer={peer_name or 'none'})"
+    )
+    return zip_bytes
 
 
 def build_state_payload():
@@ -724,6 +776,7 @@ def build_state_payload():
                 "permissions": perms,
                 "rw_count": sum(1 for v in perms.values() if v == "rw"),
                 "ro_count": sum(1 for v in perms.values() if v == "ro"),
+                "has_vpn_peer": (WG_CLIENTS_DIR / f"{uname}.conf").is_file(),
             }
         )
     project_cards = [
@@ -843,6 +896,10 @@ def execute_locked(f, admin):
 
     if action in ("user", "create-user"):
         pw = one("password")
+        want_vpn = one("create_vpn") == "1"
+        vpn_scope = one("vpn_scope") or "storage"
+        vpn_host = one("vpn_hostname")
+        vpn_octet = one("vpn_octet")
         if not admin.valid_username(user):
             raise ValueError(
                 "Invalid username (use lowercase letters, digits, underscore; start with a-z, max 24 chars)"
@@ -856,6 +913,26 @@ def execute_locked(f, admin):
         selected_projects = ensure_subset(
             many("projects"), projects, "project", allow_empty=True
         )
+        need_new_vpn = False
+        if want_vpn and not (WG_CLIENTS_DIR / f"{user}.conf").is_file():
+            vt = vpn_telemetry()
+            if vt.get("enabled"):
+                vpn_octet = vpn_octet or str(vt["next_octet"])
+                vpn_host = vpn_host or vt["default_endpoint"]
+                if vpn_scope not in ("storage", "lan"):
+                    raise ValueError("Invalid VPN access scope")
+                if not vpn_octet.isdecimal() or not 2 <= int(vpn_octet) <= 254:
+                    raise ValueError("Tunnel IP octet must be between 2 and 254")
+                if LAB:
+                    if not re.fullmatch(r"[a-zA-Z0-9.-]{1,128}", vpn_host or "127.0.0.1"):
+                        raise ValueError("Invalid VPN endpoint hostname or IP")
+                else:
+                    if not re.fullmatch(r"[a-z0-9-]+\.duckdns\.org", vpn_host):
+                        raise ValueError(
+                            "Enter a valid DuckDNS hostname (*.duckdns.org) for the VPN peer"
+                        )
+                need_new_vpn = True
+
         if admin.local:
             PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
         admin.call("useradd", "-M", "-s", "/usr/sbin/nologin", user)
@@ -878,7 +955,29 @@ def execute_locked(f, admin):
         append_audit(
             f"Created user '{user}' roles={selected_roles} projects={selected_projects}"
         )
-        return {"message": f"User '{user}' created and synced with Samba."}
+
+        peer_ready = ""
+        if need_new_vpn:
+            vpn_fields = {
+                "peer": [user],
+                "octet": [vpn_octet],
+                "hostname": [vpn_host or "127.0.0.1"],
+                "scope": [vpn_scope],
+            }
+            if LAB:
+                execute_lab_vpn("vpn-add", vpn_fields)
+            else:
+                execute_prod_vpn("vpn-add", vpn_fields)
+            peer_ready = user
+        elif (WG_CLIENTS_DIR / f"{user}.conf").is_file():
+            peer_ready = user
+
+        msg = (
+            f"User '{user}' created with Samba access and WireGuard VPN profile."
+            if peer_ready
+            else f"User '{user}' created and synced with Samba."
+        )
+        return {"message": msg, "user": user, "peer": peer_ready}
 
     if action == "update-user":
         if user not in db["users"]:
@@ -1449,6 +1548,26 @@ class Handler(BaseHTTPRequestHandler):
                             "qr_data_uri": render_qr_data_uri(conf_text),
                         }
                     )
+            except ValueError as exc:
+                self.respond_json({"ok": False, "error": str(exc)}, 400)
+            return
+        if parsed.path == "/api/client-kit":
+            qs = parse_qs(parsed.query)
+            uname = qs.get("user", [""])[0].strip()
+            peer = qs.get("peer", [""])[0].strip()
+            try:
+                zip_bytes = build_user_kit_bytes(uname, peer)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{uname}-storage-kit.zip"',
+                )
+                self.send_header("Content-Length", str(len(zip_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(zip_bytes)
             except ValueError as exc:
                 self.respond_json({"ok": False, "error": str(exc)}, 400)
             return

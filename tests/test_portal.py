@@ -1,12 +1,14 @@
 import base64
 import http.client
 import importlib.util
+import io
 import json
 import os
 import pathlib
 import tempfile
 import threading
 import unittest
+import zipfile
 from http.server import ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import urlencode
@@ -45,10 +47,14 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
             },
         )
         self.env_patch.start()
+        self.wg_clients_dir = base / "wg-clients"
+        self.wg_clients_dir.mkdir(parents=True)
         self.portal = load_portal_server()
         self.portal.STATE = self.toolkit_dir / "state.json"
         self.portal.AUDIT_LOG = self.toolkit_dir / "audit.log"
         self.portal.PROJECTS_DIR = self.projects_dir
+        self.portal.WG_CLIENTS_DIR = self.wg_clients_dir
+        self.portal.CLIENT_EXTRAS_DIR = base / "extras"
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.portal.Handler)
         self.port = self.server.server_port
@@ -64,16 +70,20 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
         self.env_patch.stop()
         self.tmp.cleanup()
 
-    def _request(self, method, path, body=None, headers=None):
+    def _request_bytes(self, method, path, body=None, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         hdrs = {"Host": f"localhost:{self.port}"}
         if headers:
             hdrs.update(headers)
         conn.request(method, path, body=body, headers=hdrs)
         resp = conn.getresponse()
-        data = resp.read().decode("utf-8")
+        raw = resp.read()
         conn.close()
-        return resp, data
+        return resp, raw
+
+    def _request(self, method, path, body=None, headers=None):
+        resp, raw = self._request_bytes(method, path, body=body, headers=headers)
+        return resp, raw.decode("utf-8")
 
     def test_rejects_invalid_host_header(self):
         resp, data = self._request(
@@ -166,12 +176,18 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
             mock.patch.object(self.portal, "load_admin_module", return_value=fake_admin),
             mock.patch.object(self.portal, "run", return_value="OK"),
         ):
-            # 1. Create PRJ001, FINANCE, LIBRARY
-            for share in ["1", "FINANCE", "LIBRARY"]:
+            # 1. Create PRJ001 (with description), FINANCE, LIBRARY
+            for share, desc in [
+                ("1", "Villa Sunhouse Q2"),
+                ("FINANCE", "Ke toan & hop dong"),
+                ("LIBRARY", ""),
+            ]:
                 resp, raw = self._request(
                     "POST",
                     "/api/action",
-                    body=json.dumps({"action": "project", "project": share}),
+                    body=json.dumps(
+                        {"action": "project", "project": share, "description": desc}
+                    ),
                     headers={
                         "Authorization": self.auth_header,
                         "Content-Type": "application/json",
@@ -179,6 +195,30 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
                     },
                 )
                 self.assertEqual(resp.status, 200, raw)
+
+            resp_desc, raw_desc = self._request(
+                "POST",
+                "/api/action",
+                body=json.dumps(
+                    {
+                        "action": "update-project",
+                        "project": "PRJ001",
+                        "description": "Villa Sunhouse Q2 - Phase 2",
+                    }
+                ),
+                headers={
+                    "Authorization": self.auth_header,
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": self.portal.CSRF,
+                },
+            )
+            self.assertEqual(resp_desc.status, 200, raw_desc)
+            prj1_meta = next(
+                p
+                for p in json.loads(raw_desc)["state"]["projects"]
+                if p["id"] == "PRJ001"
+            )
+            self.assertEqual(prj1_meta["description"], "Villa Sunhouse Q2 - Phase 2")
 
             # 2. Validation error surfaces clean user-facing reason (short password)
             resp_err, raw_err = self._request(
@@ -254,7 +294,58 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
                 {"PRJ001": "ro", "FINANCE": "rw", "LIBRARY": "ro"},
             )
 
-            # 5. Disable user -> all effective permissions drop to none
+            # 4b. Export personalized Windows & macOS Client Onboarding ZIP (/api/client-kit)
+            (self.wg_clients_dir / "designer01.conf").write_text(
+                "[Interface]\nAddress = 10.10.10.5/32\nPrivateKey = FAKEKEY\n\n[Peer]\nAllowedIPs = 10.10.10.1/32\nEndpoint = naman-storage.duckdns.org:51820\n",
+                encoding="utf-8",
+            )
+            resp_kit, kit_bytes = self._request_bytes(
+                "GET",
+                "/api/client-kit?user=designer01",
+                headers={"Authorization": self.auth_header},
+            )
+            self.assertEqual(resp_kit.status, 200)
+            self.assertEqual(resp_kit.getheader("Content-Type"), "application/zip")
+            with zipfile.ZipFile(io.BytesIO(kit_bytes), "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn(
+                    "designer01-storage-kit/1-VPN-WireGuard/designer01.conf", names
+                )
+                self.assertIn(
+                    "designer01-storage-kit/2-Windows/Mount-Storage-Windows.bat", names
+                )
+                self.assertIn(
+                    "designer01-storage-kit/2-Windows/Reset-SMB-Password.bat", names
+                )
+                self.assertIn(
+                    "designer01-storage-kit/3-macOS/1-Click-Open-Storage.inetloc", names
+                )
+                self.assertIn(
+                    "designer01-storage-kit/3-macOS/PRJ001.inetloc", names
+                )
+                self.assertIn(
+                    "designer01-storage-kit/3-macOS/FINANCE.inetloc", names
+                )
+                self.assertIn(
+                    "designer01-storage-kit/3-macOS/Mount-All-Shares.command", names
+                )
+                win_bat = zf.read(
+                    "designer01-storage-kit/2-Windows/Mount-Storage-Windows.bat"
+                )
+                self.assertFalse(win_bat.startswith(b"\xef\xbb\xbf"))
+                self.assertIn(b"\r\n", win_bat)
+                self.assertIn(b"10.10.10.1", win_bat)
+                self.assertIn(b"'PRJ001'", win_bat)
+
+                mac_info = zf.getinfo(
+                    "designer01-storage-kit/3-macOS/Mount-All-Shares.command"
+                )
+                self.assertEqual((mac_info.external_attr >> 16) & 0o111, 0o111)
+                mac_cmd = zf.read(mac_info)
+                self.assertNotIn(b"\r\n", mac_cmd)
+                self.assertIn(b"smb://${URL_USER}@${SERVER_IP}", mac_cmd)
+
+            # 5. Disable user -> all effective permissions drop to none & kit export blocked
             resp_dis, raw_dis = self._request(
                 "POST",
                 "/api/action",
@@ -278,6 +369,12 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
                 u_dis["permissions"],
                 {"PRJ001": "none", "FINANCE": "none", "LIBRARY": "none"},
             )
+            resp_kit_dis, _ = self._request(
+                "GET",
+                "/api/client-kit?user=designer01",
+                headers={"Authorization": self.auth_header},
+            )
+            self.assertEqual(resp_kit_dis.status, 400)
 
             # 6. Inspect share endpoint validates share, subdirectories & blocks traversal
             sub = self.projects_dir / "PRJ001" / "cad"

@@ -26,6 +26,19 @@ samba() {
     storage-admin --init
     systemctl enable --now smbd
 }
+desktop() {
+    local choice
+    echo '1. XFCE Desktop'
+    echo '2. XFCE + TeamViewer Host (commercial license required for business)'
+    echo '0. Skip'
+    read -rp 'Chon so: ' choice
+    case "$choice" in
+        1) bash scripts/desktop.sh --desktop-only ;;
+        2) bash scripts/desktop.sh --teamviewer ;;
+        0) return 0 ;;
+        *) echo 'Lua chon khong hop le'; return 2 ;;
+    esac
+}
 wizard() {
     local a
     echo 'CAI DAT MAY MOI - chi dung khi da sao luu du lieu.'
@@ -52,7 +65,7 @@ wizard() {
     systemctl enable --now cockpit.socket
     bash scripts/monitor.sh
     read -rp 'Cai giao dien desktop? [y/N] ' a
-    if [[ $a == y ]]; then apt-get install -y xfce4 lightdm; fi
+    if [[ $a == y ]]; then desktop; fi
     bash scripts/ups.sh
     echo 'Tiep theo: sudo bash operation.sh (menu 1, 4, 6, 3).'
 }
@@ -69,7 +82,7 @@ while true; do
 8. Snapshot
 9. Google Drive
 10. Cockpit
-11. Desktop
+11. Desktop / TeamViewer Host
 12. UPS
 13. Giam sat
 14. Kiem tra phan cung
@@ -84,7 +97,7 @@ MENU
             2) packages ;; 3) python3 scripts/storage.py ;; 4) bash scripts/firewall.sh ;; 5) samba ;;
             6) bash scripts/wireguard.sh ;; 7) bash duckdns/install.sh ;; 8) bash scripts/snapshot.sh ;;
             9) bash scripts/backup.sh ;; 10) systemctl enable --now cockpit.socket ;;
-            11) apt-get install -y xfce4 lightdm ;; 12) bash scripts/ups.sh ;;
+            11) desktop ;; 12) bash scripts/ups.sh ;;
             1) wizard ;; 13) bash scripts/monitor.sh ;; 14) preflight ;;
             *)
                 echo 'Lua chon khong hop le'

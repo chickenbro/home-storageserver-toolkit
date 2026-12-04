@@ -880,8 +880,9 @@
                         : ""
                     }
                     ${
-                      S.lab && p.has_conf
-                        ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-conf="${escHtml(p.name)}">View .conf</button>`
+                      p.has_conf
+                        ? `<a class="btn btn-sm" style="text-decoration:none" href="/api/vpn-config?peer=${encodeURIComponent(p.name)}&download=1" download="${escHtml(p.name)}.conf">⬇ Download .conf</a>
+                           <button type="button" class="btn btn-secondary btn-sm" data-vpn-conf="${escHtml(p.name)}">View .conf</button>`
                         : ""
                     }
                     <button type="button" class="btn btn-danger btn-sm" data-vpn-revoke="${escHtml(p.name)}">Revoke</button>
@@ -1643,7 +1644,8 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       `;
       modalFooter.innerHTML = `
         <button type="button" class="btn btn-secondary" data-close-modal>Close</button>
-        <button type="button" class="btn" id="vpn-copy-conf">Copy .conf</button>
+        <button type="button" class="btn btn-secondary" id="vpn-copy-conf">Copy .conf</button>
+        <a class="btn" style="text-decoration:none" href="/api/vpn-config?peer=${encodeURIComponent(peerName)}&download=1" download="${escHtml(peerName)}.conf">⬇ Download .conf</a>
       `;
       $("#vpn-copy-conf", modalFooter).addEventListener("click", () => {
         copyText(data.config);

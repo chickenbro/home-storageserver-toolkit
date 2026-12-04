@@ -635,8 +635,9 @@ def vpn_telemetry():
                 "rx_bytes": live.get("rx_bytes", 0),
                 "tx_bytes": live.get("tx_bytes", 0),
                 "active_in_lab": LAB and name == active_peer,
-                "has_conf": LAB
-                and pathlib.Path(f"/etc/wireguard/clients/{name}.conf").is_file(),
+                "has_conf": pathlib.Path(
+                    f"/etc/wireguard/clients/{name}.conf"
+                ).is_file(),
             }
         )
 
@@ -667,14 +668,13 @@ def vpn_telemetry():
     }
 
 
-def read_lab_vpn_config(peer_name):
-    if not LAB:
-        raise ValueError("Client private keys are console-only on production hosts")
+def read_vpn_config(peer_name):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", peer_name or ""):
         raise ValueError("Invalid peer name")
     conf_file = pathlib.Path("/etc/wireguard/clients") / f"{peer_name}.conf"
     if not conf_file.is_file():
         raise ValueError(f"Configuration for '{peer_name}' not found")
+    append_audit(f"Exported WireGuard client config for '{peer_name}'")
     return conf_file.read_text(encoding="utf-8")
 
 
@@ -756,6 +756,8 @@ def execute(f):
         "vpn-status",
     ):
         return execute_lab_vpn(action, f)
+    if not LAB and action in ("vpn-add", "vpn-revoke"):
+        return execute_prod_vpn(action, f)
     if action in opslib.ACTIONS:
         res = opslib.submit(action, f)
         append_audit(f"{action} -> queued job {res['job_id']}")
@@ -1049,6 +1051,45 @@ def execute_lab_vpn(action, f):
     raise ValueError(f"Unsupported VPN action '{action}'")
 
 
+def execute_prod_vpn(action, f):
+    def one(k):
+        vals = f.get(k, [""])
+        return vals[0].strip() if vals else ""
+
+    if action == "vpn-add":
+        name, octet, host = one("peer"), one("octet"), one("hostname")
+        if (
+            not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name)
+            or not octet.isdecimal()
+            or not 2 <= int(octet) <= 254
+            or not re.fullmatch(r"[a-z0-9-]+\.duckdns\.org", host)
+        ):
+            raise ValueError(
+                "Invalid peer name, tunnel octet (2–254), or DuckDNS hostname (*.duckdns.org)"
+            )
+        if pathlib.Path(f"/etc/wireguard/clients/{name}.conf").exists():
+            raise ValueError(f"Peer '{name}' already exists")
+        run(
+            ["bash", str(opslib.ROOT / "scripts/wireguard.sh")],
+            data=f"add\n{name}\n{octet}\n{host}\nn\n",
+        )
+        append_audit(f"Added WireGuard peer '{name}' (10.10.10.{int(octet)}/32)")
+        return {"message": f"Created WireGuard peer '{name}' (10.10.10.{int(octet)}/32). Click Download .conf to save."}
+    if action == "vpn-revoke":
+        name = one("peer")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name):
+            raise ValueError("Invalid peer name")
+        if one("confirm") != "REVOKE":
+            raise ValueError("Type REVOKE to confirm peer removal")
+        run(
+            ["bash", str(opslib.ROOT / "scripts/wireguard.sh")],
+            data=f"revoke\n{name}\n",
+        )
+        append_audit(f"Revoked WireGuard peer '{name}'")
+        return {"message": f"Revoked WireGuard peer '{name}'."}
+    raise ValueError(f"Unsupported VPN action '{action}'")
+
+
 def esc(value):
     return html.escape(str(value), quote=True)
 
@@ -1222,10 +1263,21 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/vpn-config":
             qs = parse_qs(parsed.query)
             peer = qs.get("peer", [""])[0]
+            want_download = qs.get("download", [""])[0] == "1"
             try:
-                self.respond_json(
-                    {"ok": True, "peer": peer, "config": read_lab_vpn_config(peer)}
-                )
+                conf_text = read_vpn_config(peer)
+                if want_download:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header(
+                        "Content-Disposition", f'attachment; filename="{peer}.conf"'
+                    )
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    self.wfile.write(conf_text.encode("utf-8"))
+                else:
+                    self.respond_json({"ok": True, "peer": peer, "config": conf_text})
             except ValueError as exc:
                 self.respond_json({"ok": False, "error": str(exc)}, 400)
             return

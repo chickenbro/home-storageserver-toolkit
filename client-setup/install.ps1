@@ -1,5 +1,14 @@
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
+Write-Host '1. Production (install WireGuard)'
+Write-Host '2. Docker Lab (no VPN)'
+$mode = Read-Host 'Select'
+if ($mode -eq '2') {
+    if (!(Get-Command docker.exe -ErrorAction SilentlyContinue)) { throw 'Install Docker Desktop first.' }
+    Write-Host 'Run connect-storage.cmd and select Lab mode.'
+    return
+}
+if ($mode -ne '1') { return }
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
  Start-Process powershell.exe -Verb RunAs -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"')
  exit

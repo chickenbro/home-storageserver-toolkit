@@ -735,6 +735,8 @@
       ["8. Offsite Backup", null, "Connect rclone remote and initialize encrypted Restic repo."],
       ["9. Cockpit", "cockpit", "Enable Cockpit web console on port 9090."],
       ["10. Health Monitor", "monitor-setup", "Enable periodic verify.sh systemd monitoring timer."],
+      ["11. XFCE Desktop", "desktop", "Optional lightweight local desktop."],
+      ["12. TeamViewer Host", "teamviewer", "Optional administrator remote access. Business license and manual account assignment required."],
     ];
 
     $("#guided-setup-root").innerHTML = `
@@ -1820,6 +1822,10 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     if (el.dataset.quickAction) {
       const act = el.dataset.quickAction;
       const payload = { action: act };
+      if (act === "teamviewer") {
+        if (!window.confirm("Install TeamViewer Host for remote administration? Business use requires a commercial license. Continue?")) return;
+        payload.confirm = "INSTALL";
+      }
       if (["lab-backup", "check", "snapshots"].includes(act) && S.lab) {
         payload.target = backupTarget;
       }

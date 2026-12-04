@@ -33,3 +33,11 @@ Xem [network](docs/02-network.md) và [operations](docs/03-operations.md). Tạo
 
 ## 6. Backup, giám sát, nghiệm thu
 Xem [backup/DR](docs/04-backup-dr.md), [validation](docs/05-validation.md) và ACCEPTANCE.md. Chạy backup lần đầu và restore mẫu; kiểm tra hash, ACL, quyền truy cập, reboot và VPN từ mạng ngoài. Monitoring hiện chỉ ghi journal, không gửi cảnh báo ngoài. UPS USB HID cần kiểm thử shutdown trong maintenance window. Không đưa dữ liệu thật vào trước khi nghiệm thu.
+
+### TeamViewer Host (quản trị từ xa, tùy chọn)
+
+Trên Ubuntu 24.04 amd64, chạy `sudo bash setup.sh` → 11 → 2 (XFCE + TeamViewer Host), hoặc Web Portal → Guided Setup → TeamViewer Host → Run → xác nhận. Chọn 11 → 1 nếu chỉ cần XFCE. Docker Lab không cài TeamViewer.
+
+Sau khi cài, đăng nhập desktop bằng tài khoản Linux admin (không phải root), mở TeamViewer Host, chấp nhận điều khoản và gán thiết bị vào tài khoản TeamViewer của công ty. Bật MFA, Easy Access chỉ cho tài khoản quản trị được phép, giới hạn allowlist và tắt mật khẩu ngẫu nhiên nếu không cần. Không lưu thông tin đăng nhập vào Git. Cần giấy phép thương mại phù hợp. Không bật auto-login desktop và không mở port router cho TeamViewer. WireGuard của nhân viên vẫn chỉ dùng SMB.
+
+Kiểm tra `systemctl is-active teamviewerd`, kết nối từ mạng ngoài, reboot và kiểm tra lại truy cập tại màn hình đăng nhập. Portal vẫn chỉ localhost:8080; mở browser trên desktop từ phiên TeamViewer. Nếu không cần remote admin, không cài Host hoặc chạy `sudo systemctl disable --now teamviewerd`. Việc gán tài khoản và kiểm thử thực tế phải làm thủ công.

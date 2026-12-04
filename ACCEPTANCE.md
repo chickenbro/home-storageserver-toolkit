@@ -12,3 +12,8 @@
 
 ## Mandatory storage-only VPN acceptance
 Client AllowedIPs must be exactly 10.10.10.1/32; no default routes (IPv4 or IPv6), no VPN DNS override. Server firewall permits only TCP445 to 10.10.10.1 from wg0 and drops all other wg0 input and forwarding in both directions, even if client edits routes. No VPN NAT or proxy service. On Windows compare `curl.exe -4 https://api.ipify.org` before and after VPN activation (same public IP on unchanged connection); inspect `Get-NetRoute -InterfaceAlias <WireGuard interface>` and verify SMB via `Test-NetConnection 10.10.10.1 -Port 445`. Verify web access remains direct. On server inspect `sudo nft list table inet storage_guard` and confirm forward drop counters with a controlled test peer attempting external routing. Repeat after reboot. Do not sign off if any test fails.
+
+## Optional TeamViewer Host acceptance
+- [ ] If installed: company account assignment, MFA and authorized admin allowlist verified; commercial license confirmed.
+- [ ] External remote desktop connection and post-reboot access verified; no new router port forwards; employee VPN remains SMB-only.
+- [ ] If not required: Host absent or service disabled.

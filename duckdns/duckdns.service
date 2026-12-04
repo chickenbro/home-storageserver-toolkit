@@ -1,0 +1,12 @@
+[Unit]
+Description=Update DuckDNS public IPv4
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/duckdns/credentials
+ExecStart=/usr/local/libexec/duckdns-update
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

@@ -1,0 +1,14 @@
+services:
+  storage:
+    build: .
+    ports: ['127.0.0.1:1445:445']
+    volumes:
+      - data:/storage/projects
+      - state:/var/lib/toolkit
+      - samba:/var/lib/samba
+      - accounts:/accounts
+volumes:
+  data:
+  state:
+  samba:
+  accounts:

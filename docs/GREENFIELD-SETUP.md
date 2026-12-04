@@ -1,0 +1,172 @@
+# Greenfield Setup — Hướng dẫn từ A đến Z
+
+Version 1.0.0 | Ubuntu Server 24.04 LTS | Windows 10/11
+
+Dành cho người lần đầu cài máy chủ. Thực hiện theo thứ tự, không bỏ qua điểm kiểm tra. Các IP, tên miền và tài khoản bên dưới chỉ là ví dụ. Cần người có kinh nghiệm hỗ trợ nếu không xác định được ổ đĩa hoặc cấu hình router. Toolkit chưa nghiệm thu trên máy thật.
+
+## 01. Chuẩn bị
+- Máy chủ i7-14700K, RAM 16GB (khuyến nghị 32GB), NVMe 500GB cài OS, 2 NVMe 2TB trống cho mirror, HDD 2TB trống cho archive.
+- Màn hình, bàn phím, dây LAN, USB 8GB trở lên, máy Windows có Internet, UPS nếu có.
+- Quyền quản trị router, tài khoản Google Drive của công ty, DuckDNS, quyền đọc GitHub private repo.
+- Sao lưu mọi dữ liệu cũ sang thiết bị độc lập, mở thử file đã sao lưu. Nếu HDD đang chứa dữ liệu, KHÔNG chọn làm archive cho đến khi có kế hoạch migration và xác minh restore.
+- Ghi serial từng ổ từ tem. Tắt máy, rút điện trước khi thao tác phần cứng. Nhờ kỹ thuật viên nếu không quen.
+- Ví dụ LAN 192.168.1.0/24, router 192.168.1.1, server 192.168.1.50, admin PC 192.168.1.10. Phải thay theo mạng thực tế.
+
+## 02. Tạo USB Ubuntu
+1. Trên Windows tải Ubuntu Server 24.04 LTS ISO từ https://ubuntu.com/download/server (chọn đúng 24.04 LTS).
+2. Tải Rufus từ https://rufus.ie, cắm USB không chứa dữ liệu cần giữ.
+3. Mở Rufus, Device chọn đúng USB, Boot selection chọn ISO, GPT/UEFI nếu máy dùng UEFI, Start. Xác nhận chỉ xóa USB đã chọn.
+4. Tắt server, nếu có thể ngắt các ổ dữ liệu để chỉ còn ổ OS 500GB. Cắm USB, màn hình, bàn phím và LAN.
+5. Bật máy, vào boot menu (Gigabyte thường F12), chọn USB UEFI. Không đổi BIOS tùy tiện.
+
+## 03. Cài Ubuntu
+1. Chọn Try or Install Ubuntu Server, ngôn ngữ English, bàn phím phù hợp.
+2. Network: dùng Ethernet DHCP, kiểm tra có IP. Proxy để trống nếu không dùng; mirror mặc định.
+3. Storage: chọn đúng ổ OS 500GB theo model/serial, dùng entire disk chỉ trên ổ này. Không chọn NVMe 2TB hoặc HDD. Nếu không chắc, STOP.
+4. Xác nhận partition chỉ trên OS disk. Tạo tên server storage-server, username ví dụ storageadmin, mật khẩu mạnh riêng. Ghi mật khẩu vào password manager.
+5. Có thể chọn OpenSSH server để quản trị từ LAN; không mở SSH trên router. Không cần featured snaps.
+6. Chờ cài xong, Reboot, rút USB khi được yêu cầu. Đăng nhập tại màn hình server (mật khẩu không hiện khi gõ).
+7. Tắt máy bằng sudo poweroff, gắn lại ổ dữ liệu, bật máy. Không thao tác ổ khi máy đang chạy.
+
+## 04. Cập nhật và kiểm tra máy
+Gõ lần lượt tại console:
+```bash
+sudo apt update
+sudo apt upgrade -y
+sudo apt install -y unzip curl
+sudo timedatectl set-timezone Asia/Ho_Chi_Minh
+ip -br address
+ip route
+lsblk -o NAME,SIZE,MODEL,SERIAL,FSTYPE,MOUNTPOINTS
+free -h
+```
+Kỳ vọng: OS 500GB có partition và mount /; hai NVMe 2TB và HDD xuất hiện đúng serial. Nếu thiếu ổ hoặc không rõ serial, dừng. Reboot nếu cần: sudo reboot.
+
+## 05. Cố định LAN IP và kiểm tra Internet
+1. Trên PC văn phòng mở địa chỉ router (default gateway từ ip route), đăng nhập bằng tài khoản router.
+2. Tìm DHCP Reservation / Static Lease; chọn MAC của server, gán IP chưa sử dụng (ví dụ 192.168.1.50). Gán IP cố định cho PC admin nếu dùng CIDR /32.
+3. Reboot server, kiểm tra ip -br address và ping -c 3 1.1.1.1.
+4. So sánh WAN IPv4 trong router với kết quả curl -4 https://api.ipify.org trên server. Nếu khác hoặc WAN thuộc 100.64.0.0/10/private range, hỏi ISP về public IPv4 hoặc double NAT. Không tiếp tục nghiệm thu remote khi chưa giải quyết.
+5. Chưa mở port router ở bước này.
+
+## 06. Tải toolkit
+Trên PC đã đăng nhập GitHub, mở https://github.com/chickenbro/home-storageserver-toolkit, Code > Download ZIP. Copy ZIP vào USB riêng. Không cần cấp GitHub token cho nhân viên.
+Trên Ubuntu cắm USB, dùng lsblk -f để nhận diện partition USB. Ví dụ /dev/sdb1 chỉ là minh họa, thay bằng partition thật:
+```bash
+sudo mkdir -p /mnt/toolkit-usb
+sudo mount -o ro /dev/sdb1 /mnt/toolkit-usb
+ls /mnt/toolkit-usb
+mkdir -p ~/toolkit
+unzip /mnt/toolkit-usb/home-storageserver-toolkit-main.zip -d ~/toolkit
+sudo umount /mnt/toolkit-usb
+cd ~/toolkit/home-storageserver-toolkit-main
+sudo bash install.sh
+```
+Nếu tên ZIP khác, thay đúng tên. Không format USB hoặc ổ nào để mount. Nếu USB không mount được, nhờ hỗ trợ. Có thể dùng git clone qua SSH đã được cấp quyền thay thế.
+
+## 07. Cài server theo từng menu
+Khuyến nghị từng mục thay vì menu 14 để dễ kiểm tra và khôi phục lỗi. Mỗi khi script thoát, chạy lại sudo bash install.sh từ thư mục toolkit. Không chạy lại mục đã thành công nếu không cần.
+| Thứ tự | Menu | Thao tác |
+|---|---|---|
+| 1 | 20 | Kiểm tra inventory, đối chiếu serial |
+| 2 | 1 | Cài packages; chờ hoàn tất |
+| 3 | 2 | Chọn mirror, hai NVMe trống |
+| 4 | 2 | Chọn archive, HDD trống |
+| 5 | 3 | Firewall |
+| 6 | 4 | Samba |
+| 7 | 6 | DuckDNS |
+| 8 | 5 | WireGuard |
+| 9 | 7 | Snapshot |
+| 10 | 8 | Google Drive backup |
+| 11 | 9, 15 | Cockpit, monitoring |
+| 12 | 10, 11 | XFCE tùy chọn, UPS nếu có |
+| 13 | 12 | Tạo project và user |
+| 14 | 19, 17, 13 | Backup, restore thử, verify |
+
+### 07.1 Disk wizard (nguy hiểm)
+Menu 2 hiển thị số, path, size byte, model, serial, EMPTY/LOCKED. Chọn mirror, nhập hai số tương ứng NVMe 2TB đã xác minh. Kiểm tra PLAN và serial. Chỉ gõ ERASE-storage nếu cả hai ổ thực sự trống. Menu 2 lần nữa, chọn archive và đúng HDD trống, xác nhận ERASE-archive. Không dùng raidz1 cho cấu hình hai NVMe. Không chọn OS. Nếu LOCKED hoặc lỗi SMART, dừng, không wipe/force.
+Kiểm tra ngoài menu (0 để thoát):
+```bash
+sudo zpool status
+sudo zfs list
+findmnt /storage/projects
+findmnt /archive
+```
+Kỳ vọng storage ONLINE, mirror có hai thiết bị, archive ONLINE, cả hai mountpoint tồn tại. Archive một ổ không chịu lỗi. Giữ tổng dung lượng dưới 80%.
+
+### 07.2 Firewall và Samba
+Menu 3 nhập LAN CIDR thực tế (ví dụ 192.168.1.0/24), Admin CIDR (ví dụ 192.168.1.10/32), gõ APPLY tại console. Menu 4 khởi tạo Samba. Không dùng trên máy có firewall/Samba cũ chưa đánh giá.
+Kiểm tra sudo nft list table inet storage_guard: wg0 chỉ TCP445 tới 10.10.10.1, drop input khác và forwarding. Không mở TCP445, SSH hoặc Cockpit ra Internet.
+
+### 07.3 DuckDNS
+Mở https://www.duckdns.org trên PC, đăng nhập, tạo tên duy nhất (ví dụ company-storage). Menu 6 nhập company-storage (không hậu tố) và token. Token là bí mật. Kiểm tra sudo journalctl -u duckdns.service -n 20; kỳ vọng update OK. Tên đầy đủ company-storage.duckdns.org.
+
+### 07.4 WireGuard và router
+Menu 5 khởi tạo wg0, chọn exit nếu chưa tạo peer. Router > Port Forwarding / Virtual Server: tạo UDP 51820 external -> IP LAN server, internal UDP 51820. Không dùng DMZ, không mở TCP445.
+Menu 5 chọn add, nhập tên designer01-pc, octet 2 (peer tiếp theo 3, 4...), hostname DuckDNS đầy đủ. File /etc/wireguard/clients/designer01-pc.conf chứa private key. Không chia sẻ giữa nhân viên. Chọn N khi hỏi QR nếu không cần. Chuyển file bằng USB tin cậy hoặc kênh bảo mật; không đưa vào Git. Admin có thể copy vào USB riêng đã mount writable bằng sudo cp với đúng mountpoint, rồi umount. Không thay quyền cả thư mục WireGuard để lấy file.
+
+### 07.5 Snapshots và backup
+Menu 7 bật Sanoid. Menu 8 chạy rclone config: chọn n (new remote), tên gdrive, chọn storage Google Drive theo tên hiển thị (số thay đổi theo phiên bản), client ID/secret để mặc định nếu không có cấu hình riêng, scope full Drive cho tài khoản backup chuyên dụng, root folder/service account mặc định nếu không dùng. Chọn OAuth theo hướng dẫn rclone. Nếu server không có browser, chọn không dùng browser tại server và chạy lệnh rclone authorize được in ra trên PC tin cậy có rclone (https://rclone.org/downloads/); đăng nhập Google, copy token về console. Không chia sẻ token. Chọn My Drive nếu không dùng Shared Drive; xác nhận remote, q thoát config. Nhập gdrive vào script. Gõ INIT chỉ khi chắc chắn đây là repository mới. Nếu lỗi auth/quota, dừng, không tạo repo khác tùy tiện.
+Backup password nằm /etc/storage-backup/password; admin lưu offline cùng thông tin OAuth recovery và remote. Không mất password. Timer 02:00 giờ VN. Chưa tự động prune Restic; theo dõi quota và có thêm bản offline.
+
+### 07.6 Quản trị, desktop và UPS
+Menu 9 bật Cockpit. Trên PC admin LAN mở https://IP-SERVER:9090; chứng chỉ tự ký cần xác minh với admin trước khi chấp nhận. Đăng nhập Linux admin. Menu 15 bật monitoring local journal. Menu 10 nếu muốn XFCE desktop local, không phải remote desktop cho nhân viên. Menu 11 chỉ với UPS USB HID hỗ trợ; nhập USB khi đã xác nhận, ENABLE chỉ sau kiểm tra upsc và chuẩn bị maintenance window. Không thử cắt điện trên dữ liệu thật.
+
+## 08. Tạo project và nhân viên
+Menu 12 mở storage-admin. Chọn theo tên hiển thị:
+- Create project: PRJ001, PRJ002, FINANCE, LIBRARY tùy nhu cầu.
+- Create user: designer01, chọn Designer bằng số, nhập mật khẩu Samba hai lần.
+- Assign/remove project: chọn designer01, PRJ001, Add.
+- List users and permissions: kiểm tra PRJ001 rw, PRJ002 none.
+- Tạo viewer01 với Viewer và PRJ001; phải chỉ đọc.
+Director RW mọi project; Accountant RW FINANCE; System Admin và Backup Operator không tự có SMB/sudo. Không dùng chung account. Tạo VPN peer riêng cho mỗi máy. Tạo bảng quản lý tên nhân viên, username, peer, project; không ghi password/private key vào bảng.
+
+## 09. Cài máy nhân viên Windows
+Admin gửi riêng thư mục client-setup (không cần toàn repo), file VPN cá nhân, username Samba và mật khẩu qua kênh bảo mật.
+1. Giải nén thư mục, double-click install.cmd, chấp nhận UAC. Script cài WireGuard bằng winget. Nếu thiếu winget, cài Microsoft App Installer hoặc WireGuard từ https://www.wireguard.com/install/. Không cần cài Git Bash.
+2. Mở WireGuard > Import tunnel(s) from file > chọn file .conf cá nhân. Kiểm tra AllowedIPs đúng 10.10.10.1/32, không DNS override.
+3. Activate. Lần đầu thử từ hotspot điện thoại, không chỉ Wi-Fi văn phòng.
+4. Double-click connect-storage.cmd (không Run as administrator). Nhập PRJ001, Z, designer01, mật khẩu khi được hỏi. Explorer mở Z:.
+5. Mở CAD trên PC, tạo file thử trong Z:, lưu, đóng, mở lại. Viewer chỉ được đọc. Không dùng chung một file CAD đồng thời nếu phần mềm không hỗ trợ.
+6. Hằng ngày bật VPN, chạy connect-storage.cmd. Khi xong, lưu và đóng CAD, chạy disconnect-storage.cmd, nhập Z, rồi Deactivate VPN.
+Nếu ở văn phòng có thể map trực tiếp \\IP-LAN-SERVER\PRJ001 bằng Explorer > This PC > Map network drive; client script mặc định dùng VPN IP.
+
+## 10. Kiểm tra Internet cá nhân
+Trên Windows PowerShell, trước và sau Activate:
+```powershell
+curl.exe -4 https://api.ipify.org
+Test-NetConnection 10.10.10.1 -Port 445
+Get-NetRoute -AddressFamily IPv4
+```
+Public IP phải giống nhau trên cùng kết nối, SMB TcpTestSucceeded True khi VPN bật. Không có default route qua WireGuard. YouTube/Facebook đi trực tiếp. Admin xác minh firewall forward drop cả hai hướng và VPN không vào SSH/Cockpit. Nếu sai, không nghiệm thu.
+
+## 11. Backup và restore thử
+Tạo file test không nhạy cảm trong PRJ001. Đóng CAD. Menu 19 chạy backup đầu tiên, chờ xong. Kiểm tra:
+```bash
+sudo journalctl -u storage-backup.service -n 100
+sudo systemctl list-timers storage-backup.timer
+```
+Menu 17 chọn snapshot ID từ danh sách, nhập đường dẫn file trong snapshot (ví dụ /run/storage-backup-view/storage_projects_PRJ001/test.txt; kiểm tra tên thật bằng restic ls sau khi nạp env). Restore vào /var/tmp/storage-restore.*; không ghi đè live. So sánh sha256sum và getfacl của file gốc và file restore. Nếu backup/restore lỗi, chưa đưa dữ liệu thật vào.
+
+## 12. Nghiệm thu và bàn giao
+Menu 13, kiểm tra từng PASS/FAIL. Reboot server, thử lại VPN từ hotspot, LAN SMB, deny project, viewer write deny, Internet direct, backup timer, pool health. Thử 5–8 người với file CAD mẫu và đo thời gian mở/lưu; WAN phụ thuộc băng thông/latency. Không dùng Revit Central Model qua WAN SMB nếu không được hỗ trợ. Hoàn thành ACCEPTANCE.md.
+- [ ] OS, serial, mirror và archive xác minh.
+- [ ] Firewall sau reboot; chỉ UDP51820 public.
+- [ ] User/project ACL và revoke VPN/SMB thử.
+- [ ] Backup thành công, restore hash/ACL đúng.
+- [ ] Internet cá nhân không qua VPN.
+- [ ] Benchmark CAD và UPS nếu có.
+- [ ] Bàn giao tài khoản admin, recovery secrets offline, router và lịch bảo trì.
+
+## 13. Khi có lỗi
+| Hiện tượng | Hành động |
+|---|---|
+| Không thấy ổ hoặc LOCKED | Dừng, kiểm tra serial; không format |
+| VPN không handshake | Kiểm tra DuckDNS, WAN IP, CGNAT, UDP forward |
+| VPN bật nhưng không map | Kiểm tra TCP445, username, project, route /32 |
+| Windows error 1219 | Đóng file, ngắt mapping tới cùng server, dùng cùng identity |
+| Backup lỗi | Xem journal, kiểm tra Drive quota/OAuth/mountpoint |
+| Menu thoát | Ghi lỗi, chạy lại installer và chỉ chọn bước cần sửa |
+| Mất kết nối admin | Dùng console tại server, không mở firewall toàn bộ |
+
+Không đưa dữ liệu sản xuất vào trước khi nghiệm thu. Hướng dẫn này không thay thế hỗ trợ kỹ thuật ở các bước phá hủy dữ liệu, router đặc thù hoặc lỗi phần cứng. Giao diện Ubuntu/router/rclone có thể khác theo phiên bản.

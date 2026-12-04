@@ -10,6 +10,8 @@ Bộ cài đặt tương tác cho Ubuntu Server 24.04 LTS chuyên dụng, phục
 5. Hoàn thành [checklist nghiệm thu](ACCEPTANCE.md) trước khi đưa dữ liệu thật vào.
 
 ## Tài liệu
+- [HLD — Kiến trúc tổng thể và remote users](docs/architecture/HLD.md)
+- [LLD — Network, storage và remote file flow](docs/architecture/LLD.md)
 - [01 — Disk safety](docs/01-disk-safety.md)
 - [02 — Network, VPN và Windows](docs/02-network.md)
 - [03 — Quản trị người dùng và dự án](docs/03-operations.md)

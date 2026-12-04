@@ -1,6 +1,6 @@
 # Hướng dẫn triển khai Home Storage Server Toolkit
 
-> **Hai menu server:** `sudo bash setup.sh` dùng cho cài đặt/cấu hình (1–11, 14, 15, 20). `sudo bash operation.sh` dùng cho vận hành (5, 12, 13, 16–19, 21). Chuyển sang operation.sh trước khi tạo user/project, backup, restore hoặc verify. Menu 5 VPN có ở cả hai. install.sh chỉ là wrapper tương thích cũ.
+> **Hai menu server:** `sudo bash setup.sh` (1–14) để cài đặt; `sudo bash operation.sh` (1–8) để vận hành. VPN: setup 6 hoặc operation 2. install.sh là wrapper cũ.
 
 ## 1. Kiến trúc và cấu hình
 
@@ -16,16 +16,17 @@ Windows CAD/3D → LAN hoặc WireGuard → nftables → Samba SMB3 → ACL → 
 ```bash
 sudo bash setup.sh
 ```
-Chọn 20 để inventory; chọn 14, nhập INSTALL sau khi kiểm tra. Guided setup cài packages, yêu cầu chọn disk mirror và archive, cấu hình firewall, Samba, DuckDNS, WireGuard, snapshot, backup, Cockpit, monitoring, XFCE tùy chọn và UPS. Không phải unattended installer. Nếu lỗi, đọc thông báo và chạy lại từng mục; không chạy lại toàn bộ một cách mù quáng. Packages có thể dừng Samba; init ghi lại smb.conf. Xem [disk safety](docs/01-disk-safety.md) trước khi xác nhận ERASE.
+Chọn 14 để inventory; chọn 1, nhập INSTALL sau khi kiểm tra. Guided setup cài packages, yêu cầu chọn disk mirror và archive, cấu hình firewall, Samba, DuckDNS, WireGuard, snapshot, backup, Cockpit, monitoring, XFCE tùy chọn và UPS. Không phải unattended installer. Nếu lỗi, đọc thông báo và chạy lại từng mục; không chạy lại toàn bộ một cách mù quáng. Packages có thể dừng Samba; init ghi lại smb.conf. Xem [disk safety](docs/01-disk-safety.md) trước khi xác nhận ERASE.
 
 ## 4. Menu tham chiếu
-| Mục | Chức năng |
-|---|---|
-| 1–4 | Packages, disk wizard, firewall, Samba |
-| 5–8 | WireGuard, DuckDNS, snapshots, backup |
-| 9–12 | Cockpit, XFCE, UPS, quản trị user/project |
-| 13–16 | Verify, guided setup, monitoring, import pool |
-| 17–20 | Restore staging, archive copy, backup ngay, preflight |
+| Script | Menu | Chức năng |
+|---|---|---|
+| setup.sh | 1 | Guided setup |
+| setup.sh | 2–5 | Packages, disk, firewall, Samba |
+| setup.sh | 6–9 | VPN, DuckDNS, snapshot, Google Drive |
+| setup.sh | 10–14 | Cockpit, desktop, UPS, monitoring, hardware |
+| operation.sh | 1–3 | User/project, VPN, health |
+| operation.sh | 4–8 | Backup, logs, restore, archive, recovery |
 
 ## 5. Network và người dùng
 Xem [network](docs/02-network.md) và [operations](docs/03-operations.md). Tạo PRJ001, PRJ002, FINANCE, LIBRARY khi cần. Tạo tài khoản riêng, gán role và project. Kiểm tra read/write, deny và offboarding. Không public TCP445. Không dùng Revit Central Model qua WAN SMB nếu không được nhà cung cấp hỗ trợ.

@@ -1,5 +1,7 @@
 # Home Storage Server Toolkit
 
+> **Hai menu server:** `sudo bash setup.sh` dùng cho cài đặt/cấu hình (1–11, 14, 15, 20). `sudo bash operation.sh` dùng cho vận hành (5, 12, 13, 16–19, 21). Chuyển sang operation.sh trước khi tạo user/project, backup, restore hoặc verify. Menu 5 VPN có ở cả hai. install.sh chỉ là wrapper tương thích cũ.
+
 Bộ cài đặt tương tác cho Ubuntu Server 24.04 LTS chuyên dụng, phục vụ 5–8 người dùng CAD/3D. Baseline toolkit v5; tài liệu được chuẩn hóa. Chưa nghiệm thu trên phần cứng thật.
 
 ## Bắt đầu
@@ -7,7 +9,7 @@ Bộ cài đặt tương tác cho Ubuntu Server 24.04 LTS chuyên dụng, phục
 
 1. Đọc [hướng dẫn triển khai](GUIDE.md) và [an toàn ổ đĩa](docs/01-disk-safety.md).
 2. Sao lưu dữ liệu cũ, chuẩn bị console trực tiếp, DuckDNS, Google Drive và quyền router.
-3. Chạy `sudo bash install.sh`, chọn 20 để inventory, sau đó 14 để guided setup.
+3. Chạy `sudo bash setup.sh`, chọn 20 để inventory, sau đó 14 để guided setup.
 4. Chọn 19 chạy backup đầu tiên, 17 restore thử, 13 kiểm tra hệ thống.
 5. Hoàn thành [checklist nghiệm thu](ACCEPTANCE.md) trước khi đưa dữ liệu thật vào.
 

@@ -7,14 +7,14 @@ source /etc/os-release
 while true; do
 cat <<'MENU'
 ========== STORAGE OPERATIONS ==========
-12. Quan ly nhan vien va du an
-5. Quan ly VPN
-13. Kiem tra he thong
-19. Backup ngay
-21. Xem lich va log backup
-17. Khoi phuc thu
-18. Luu tru archive
-16. Import pool (recovery)
+1. Quan ly nhan vien va du an
+2. Quan ly VPN
+3. Kiem tra he thong
+4. Backup ngay
+5. Xem lich va log backup
+6. Khoi phuc thu
+7. Luu tru archive
+8. Import pool (recovery)
 0. Thoat
 MENU
 read -rp 'Chon so: ' n || exit 0
@@ -23,14 +23,14 @@ set +e
 (
  set -euo pipefail
  case "$n" in
- 12) storage-admin;;
- 5) bash scripts/wireguard.sh;;
- 13) bash scripts/verify.sh;;
- 19) systemctl start storage-backup.service;;
- 21) systemctl list-timers storage-backup.timer; journalctl -u storage-backup.service -n 50 --no-pager;;
- 17) bash scripts/restore.sh;;
- 18) bash scripts/archive.sh;;
- 16) bash scripts/recovery.sh;;
+ 1) storage-admin;;
+ 2) bash scripts/wireguard.sh;;
+ 3) bash scripts/verify.sh;;
+ 4) systemctl start storage-backup.service;;
+ 5) systemctl list-timers storage-backup.timer; journalctl -u storage-backup.service -n 50 --no-pager;;
+ 6) bash scripts/restore.sh;;
+ 7) bash scripts/archive.sh;;
+ 8) bash scripts/recovery.sh;;
  *) echo 'Lua chon khong hop le'; exit 2;;
  esac
 )

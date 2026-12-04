@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Local-only management portal. No arbitrary shell execution."""
 import base64
+import fcntl
+import importlib.machinery
+import importlib.util
+from unittest.mock import patch
 import hmac
 import html
 import json
@@ -63,6 +67,18 @@ def page(message=""):
     '<section><h2>Result</h2><pre>'+esc(message)+'</pre></section>' if message else '')+'<div class="cards"><section><h2>'+str(len(users))+' Users</h2></section><section><h2>'+str(len(projects))+' Projects</h2></section><section><h2>'+('Docker Lab' if LAB else 'Production')+'</h2></section></div><section id="users"><h2>Users & roles</h2><table><tr><th>User</th><th>Roles</th><th>Projects</th><th>Status</th></tr>'+rows+'</table>'+form("user",'<input name="user" placeholder="Username" required><input name="password" type="password" placeholder="SMB password" required>'+select("values",ROLES,True),"Create user")+edit+'</section><section id="projects"><h2>Projects</h2><p>'+esc(", ".join(projects))+'</p>'+form("project",'<input name="project" placeholder="PRJ001" required>',"Create project")+'</section><section id="operations"><h2>Operations</h2>'+ops+'</section></main></body></html>'
 
 def execute(f):
+    loader = importlib.machinery.SourceFileLoader('storage_admin', '/usr/local/sbin/storage-admin')
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    admin = importlib.util.module_from_spec(spec)
+    loader.exec_module(admin)
+    with (admin.D / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        admin.db = state()
+        if not LAB and admin.out('zfs','get','-H','-o','value','mounted','storage/projects') != 'yes':
+            raise ValueError('Storage not mounted')
+        return execute_locked(f, admin)
+
+def execute_locked(f, admin):
     def one(k):
         return f.get(k, [""])[0]
     action=one("action")
@@ -79,8 +95,18 @@ def execute(f):
         pw=one("password")
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,23}",user) or user in users or not 12<=len(pw)<=128 or any(ord(c)<32 for c in pw):
             raise ValueError("Invalid username or password (12–128 characters)")
-        # Use the existing CLI with a noninteractive password prompt.
-        lines=["2",user,indices(f.get("values",[]),ROLES),pw,pw,"0"]
+        values=f.get("values",[])
+        indices(values,ROLES)
+        admin.call("useradd","-M","-s","/usr/sbin/nologin",user)
+        try:
+            run(["smbpasswd","-s","-a",user],pw+"\n"+pw+"\n")
+        except Exception:
+            admin.call("userdel",user)
+            raise
+        admin.db["users"][user]={"roles":list(dict.fromkeys(values)),"projects":[]}
+        admin.save()
+        admin.sync()
+        return "User created."
     elif action=="project":
         p=one("project").upper()
         if not re.fullmatch(r"PRJ[0-9]{3,8}|FINANCE|LIBRARY",p) or p in projects:
@@ -101,9 +127,14 @@ def execute(f):
     elif action=="backup" and not LAB: return run(["systemctl","start","--no-block","storage-backup.service"])+"Backup requested."
     elif action=="backup-status" and not LAB: return run(["journalctl","-u","storage-backup.service","-n","30","--no-pager"])
     else: raise ValueError("Unsupported operation")
-    result=run(["storage-admin"],"\n".join(lines)+"\n")
-    if "ERROR" in result: raise ValueError("CLI reported an error; inspect server logs.")
-    return "Operation completed.\n"+(result if action=="permissions" else "")
+    if action=="permissions":
+        return json.dumps({u:{p:admin.mode(x,p) for p in projects} for u,x in db["users"].items()},indent=2)
+    with patch("builtins.input",side_effect=lines[1:-1]):
+        if action=="project": admin.project()
+        elif action=="roles": admin.edit("roles",ROLES)
+        elif action=="projects": admin.edit("projects",projects)
+        elif action=="status": admin.disable(change=="Disable")
+    return "Operation completed."
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass

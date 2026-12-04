@@ -1,5 +1,7 @@
 # Hướng dẫn triển khai Home Storage Server Toolkit
 
+> **Hai menu server:** `sudo bash setup.sh` dùng cho cài đặt/cấu hình (1–11, 14, 15, 20). `sudo bash operation.sh` dùng cho vận hành (5, 12, 13, 16–19, 21). Chuyển sang operation.sh trước khi tạo user/project, backup, restore hoặc verify. Menu 5 VPN có ở cả hai. install.sh chỉ là wrapper tương thích cũ.
+
 ## 1. Kiến trúc và cấu hình
 
 Windows CAD/3D → LAN hoặc WireGuard → nftables → Samba SMB3 → ACL → ZFS. DuckDNS cập nhật IP public; backup Restic qua Rclone tới Google Drive. CPU i7-14700K, RAM hiện tại 16GB (khuyến nghị 32GB), NVMe OS 500GB, hai NVMe 2TB mirror, HDD archive 2TB riêng. SSD model tùy hàng có sẵn. Không cần GPU nếu chỉ làm file server. Dung lượng mirror khoảng 1.82 TiB trước overhead, giữ dưới 80% gồm snapshot. HDD archive đơn không chịu lỗi.
@@ -12,7 +14,7 @@ Windows CAD/3D → LAN hoặc WireGuard → nftables → Samba SMB3 → ACL → 
 
 ## 3. Cài đặt
 ```bash
-sudo bash install.sh
+sudo bash setup.sh
 ```
 Chọn 20 để inventory; chọn 14, nhập INSTALL sau khi kiểm tra. Guided setup cài packages, yêu cầu chọn disk mirror và archive, cấu hình firewall, Samba, DuckDNS, WireGuard, snapshot, backup, Cockpit, monitoring, XFCE tùy chọn và UPS. Không phải unattended installer. Nếu lỗi, đọc thông báo và chạy lại từng mục; không chạy lại toàn bộ một cách mù quáng. Packages có thể dừng Samba; init ghi lại smb.conf. Xem [disk safety](docs/01-disk-safety.md) trước khi xác nhận ERASE.
 

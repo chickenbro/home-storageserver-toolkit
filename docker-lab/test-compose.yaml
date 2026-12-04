@@ -1,0 +1,14 @@
+services:
+  storage:
+    build:
+      context: ..
+    volumes:
+      - data:/storage/projects
+      - state:/var/lib/toolkit
+      - samba:/var/lib/samba
+      - accounts:/accounts
+volumes:
+  data:
+  state:
+  samba:
+  accounts:

@@ -1,6 +1,6 @@
 FROM ubuntu:24.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3 samba smbclient acl restic rclone openssl procps && rm -rf /var/lib/apt/lists/*
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y iproute2 wireguard-tools && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y iproute2 wireguard-tools qrencode && rm -rf /var/lib/apt/lists/*
 COPY admin.py /usr/local/sbin/storage-admin
 COPY docker-lab/backup.sh /usr/local/sbin/lab-backup
 COPY docker-lab/vpn.sh /usr/local/sbin/lab-vpn

@@ -678,6 +678,23 @@ def read_vpn_config(peer_name):
     return conf_file.read_text(encoding="utf-8")
 
 
+def render_qr_data_uri(conf_text):
+    if not shutil.which("qrencode"):
+        return ""
+    res = subprocess.run(
+        ["qrencode", "-t", "SVG", "-m", "2", "-o", "-"],
+        input=conf_text,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+    )
+    if res.returncode != 0 or not res.stdout:
+        return ""
+    b64 = base64.b64encode(res.stdout.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{b64}"
+
+
 def build_state_payload():
     db = state()
     projects = list(db["projects"])
@@ -1277,7 +1294,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     self.wfile.write(conf_text.encode("utf-8"))
                 else:
-                    self.respond_json({"ok": True, "peer": peer, "config": conf_text})
+                    self.respond_json(
+                        {
+                            "ok": True,
+                            "peer": peer,
+                            "config": conf_text,
+                            "qr_data_uri": render_qr_data_uri(conf_text),
+                        }
+                    )
             except ValueError as exc:
                 self.respond_json({"ok": False, "error": str(exc)}, 400)
             return

@@ -881,8 +881,8 @@
                     }
                     ${
                       p.has_conf
-                        ? `<a class="btn btn-sm" style="text-decoration:none" href="/api/vpn-config?peer=${encodeURIComponent(p.name)}&download=1" download="${escHtml(p.name)}.conf">⬇ Download .conf</a>
-                           <button type="button" class="btn btn-secondary btn-sm" data-vpn-conf="${escHtml(p.name)}">View .conf</button>`
+                        ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-conf="${escHtml(p.name)}">📱 QR / View</button>
+                           <a class="btn btn-sm" style="text-decoration:none" href="/api/vpn-config?peer=${encodeURIComponent(p.name)}&download=1" download="${escHtml(p.name)}.conf">⬇ .conf</a>`
                         : ""
                     }
                     <button type="button" class="btn btn-danger btn-sm" data-vpn-revoke="${escHtml(p.name)}">Revoke</button>
@@ -1636,10 +1636,17 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       const res = await fetch("/api/vpn-config?peer=" + encodeURIComponent(peerName));
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Unable to read config");
+      const qrBlock = data.qr_data_uri
+        ? `<div style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px;background:#ffffff;border-radius:10px;align-self:center">
+             <img src="${escHtml(data.qr_data_uri)}" alt="WireGuard QR Code" style="width:220px;height:220px;display:block">
+             <span style="font-size:12px;font-weight:600;color:#0f172a">Scan in WireGuard Mobile App (iOS / Android)</span>
+           </div>`
+        : "";
       modalBody.innerHTML = `
         <div class="banner">
-          Strict split-tunnel profile (<span class="mono">AllowedIPs = 10.10.10.1/32</span>). Import into WireGuard Desktop/Mobile or test via <span class="mono">vpn-client</span> container.
+          Strict split-tunnel profile (<span class="mono">AllowedIPs = 10.10.10.1/32</span>). Scan the QR code on mobile or download <span class="mono">${escHtml(peerName)}.conf</span> for PC/Mac.
         </div>
+        ${qrBlock}
         <pre class="console" id="vpn-conf-pre">${escHtml(data.config)}</pre>
       `;
       modalFooter.innerHTML = `

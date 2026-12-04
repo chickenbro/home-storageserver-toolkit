@@ -641,6 +641,19 @@ def vpn_telemetry():
         )
 
     next_octet = next((n for n in range(2, 255) if n not in used_octets), 2)
+    default_ep = "127.0.0.1" if LAB else ""
+    if not LAB:
+        ddns_cred = pathlib.Path("/etc/duckdns/credentials")
+        if ddns_cred.is_file():
+            try:
+                for ln in ddns_cred.read_text(errors="ignore").splitlines():
+                    if ln.startswith("DUCKDNS_DOMAIN="):
+                        dom = ln.partition("=")[2].strip()
+                        if dom:
+                            default_ep = f"{dom}.duckdns.org"
+                        break
+            except OSError:
+                pass
     return {
         "enabled": enabled,
         "interface_up": wg_up,
@@ -650,7 +663,7 @@ def vpn_telemetry():
         "peers": peers,
         "connected_count": sum(1 for p in peers if p["connected"]),
         "next_octet": next_octet,
-        "default_endpoint": "127.0.0.1" if LAB else "",
+        "default_endpoint": default_ep,
     }
 
 

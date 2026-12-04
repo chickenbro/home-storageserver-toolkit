@@ -1,5 +1,7 @@
 # Greenfield Setup — Hướng dẫn từ A đến Z
 
+> **Hai menu server:** `sudo bash setup.sh` dùng cho cài đặt/cấu hình (1–11, 14, 15, 20). `sudo bash operation.sh` dùng cho vận hành (5, 12, 13, 16–19, 21). Chuyển sang operation.sh trước khi tạo user/project, backup, restore hoặc verify. Menu 5 VPN có ở cả hai. install.sh chỉ là wrapper tương thích cũ.
+
 Version 1.0.0 | Ubuntu Server 24.04 LTS | Windows 10/11
 
 Dành cho người lần đầu cài máy chủ. Thực hiện theo thứ tự, không bỏ qua điểm kiểm tra. Các IP, tên miền và tài khoản bên dưới chỉ là ví dụ. Cần người có kinh nghiệm hỗ trợ nếu không xác định được ổ đĩa hoặc cấu hình router. Toolkit chưa nghiệm thu trên máy thật.
@@ -60,12 +62,12 @@ mkdir -p ~/toolkit
 unzip /mnt/toolkit-usb/home-storageserver-toolkit-main.zip -d ~/toolkit
 sudo umount /mnt/toolkit-usb
 cd ~/toolkit/home-storageserver-toolkit-main
-sudo bash install.sh
+sudo bash setup.sh
 ```
 Nếu tên ZIP khác, thay đúng tên. Không format USB hoặc ổ nào để mount. Nếu USB không mount được, nhờ hỗ trợ. Có thể dùng git clone qua SSH đã được cấp quyền thay thế.
 
 ## 07. Cài server theo từng menu
-Khuyến nghị từng mục thay vì menu 14 để dễ kiểm tra và khôi phục lỗi. Mỗi khi script thoát, chạy lại sudo bash install.sh từ thư mục toolkit. Không chạy lại mục đã thành công nếu không cần.
+Khuyến nghị từng mục thay vì menu 14 để dễ kiểm tra và khôi phục lỗi. Mỗi khi script thoát, chạy lại sudo bash setup.sh từ thư mục toolkit. Không chạy lại mục đã thành công nếu không cần.
 | Thứ tự | Menu | Thao tác |
 |---|---|---|
 | 1 | 20 | Kiểm tra inventory, đối chiếu serial |

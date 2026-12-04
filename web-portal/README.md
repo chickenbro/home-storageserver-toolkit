@@ -1,5 +1,14 @@
-# Local Storage Management Portal (MVP)
-Production: after setup, run sudo bash web-portal/start.sh on the server console. Enter a unique password of at least 16 characters. Open http://localhost:8080 in the local browser, username admin. Stop with Ctrl+C. No public or LAN binding. Do not use over untrusted networks.
-Docker Lab: start menu 12, then open http://localhost:8080 on the same PC. Password prompted by menu. Keep terminal open; Ctrl+C stops portal. Docker port is bound to loopback. Lab container peers may reach the authenticated endpoint; use only trusted isolated lab containers.
-Features: users, projects, multi-role and multi-project assignments, disable/enable, effective permissions, health, production backup trigger and logs. Existing CLI state and lock reused. No separate database.
-Not implemented: graphical disk setup, VPN provisioning, OAuth, restore, job progress, password reset, audit UI. Use existing CLI menus. This is a root-running local-only prototype, not a production-ready remote admin service. No TLS; never expose port 8080. Integration/security tests pending.
+# Local Storage Management Portal
+Production: after setup, sudo bash web-portal/start.sh. Lab: bash docker-lab/lab.sh, menu 12. Open http://localhost:8080, username admin, unique password at least 16 characters. Keep terminal open. Localhost only; never expose HTTP externally.
+
+## Features
+- Dashboard, user/project management, multi-role/project assignments, password reset, disable/enable, effective permissions.
+- Setup inventory and verification on production.
+- VPN peer add/revoke/status on production; collect private client configuration from trusted console.
+- Lab local/Google Drive repository initialization, backup, snapshots, integrity checks, staged restore.
+- Production backup trigger/logs, snapshots, integrity checks, staged restore, archive copy.
+- Background jobs with queued/running/completed/failed states and final output; refresh Jobs. History is in memory and lost on restart.
+- Shared CLI state and RBAC lock. Do not run CLI backup or provisioning concurrently with portal jobs.
+
+## Safety and limitations
+Initial installation, disk formatting, firewall changes, Google OAuth enrollment and UPS configuration remain console-only. Use setup.sh or Lab menu 9 for OAuth. Lab does not emulate ZFS or systemd. Restore writes to a separate directory, never live storage; verify before copying back. No TLS, root-running local-only application; not approved for remote administration. Integration and security tests pending. No live streaming logs, persistent jobs, or graphical full setup wizard yet.

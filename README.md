@@ -28,3 +28,6 @@ Không commit token, mật khẩu, private key hoặc dữ liệu khách hàng. 
 ## Windows client setup
 - [Employee installation and daily usage](client-setup/README.md)
 - Double-click `client-setup/install.cmd`, import individual VPN config, activate VPN, then run `connect-storage.cmd` as normal user.
+
+## Local Web Portal
+See [Web Portal](web-portal/README.md). Docker Lab menu 12, or sudo bash web-portal/start.sh on the server. Localhost:8080 only; MVP, testing pending.

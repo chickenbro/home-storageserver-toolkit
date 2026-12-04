@@ -15,15 +15,21 @@ cat > /etc/nftables.d/storage.nft <<EOF
 table inet storage_guard {
  chain input {
  type filter hook input priority 0; policy drop;
+ iifname "wg0" ip daddr 10.10.10.1 ip saddr 10.10.10.0/24 tcp dport 445 counter accept
+ iifname "wg0" counter drop
  iifname "lo" accept
  ct state established,related accept
  ip protocol icmp accept
  ip6 nexthdr ipv6-icmp accept
  udp sport 67 udp dport 68 accept
  udp dport 51820 accept
- iifname "wg0" ip saddr 10.10.10.0/24 tcp dport 445 accept
  ip saddr $lan tcp dport 445 accept
  ip saddr $admin tcp dport {22,9090} accept
+ }
+ chain forward {
+ type filter hook forward priority -10; policy accept;
+ iifname "wg0" counter drop
+ oifname "wg0" counter drop
  }
 }
 EOF

@@ -185,10 +185,11 @@ def state():
                 return {
                     "users": dict(data.get("users") or {}),
                     "projects": list(data.get("projects") or []),
+                    "project_meta": dict(data.get("project_meta") or {}),
                 }
         except (OSError, json.JSONDecodeError):
             pass
-    return {"users": {}, "projects": []}
+    return {"users": {}, "projects": [], "project_meta": {}}
 
 
 def append_audit(entry):
@@ -225,8 +226,10 @@ def next_suggested_prj(projects):
     return f"PRJ{nxt:03d}"
 
 
-def share_summary(project_id, users_map):
+def share_summary(project_id, users_map, project_meta=None):
     share_path = PROJECTS_DIR / project_id
+    meta = (project_meta or {}).get(project_id) or {}
+    description = str(meta.get("description") or "").strip()
     item_count = 0
     total_bytes = 0
     exists = share_path.is_dir()
@@ -263,6 +266,7 @@ def share_summary(project_id, users_map):
     return {
         "id": project_id,
         "kind": kind,
+        "description": description,
         "path": str(share_path),
         "exists": exists,
         "item_count": item_count,
@@ -312,7 +316,7 @@ def inspect_share_details(project_id, subpath=""):
     acl_text = ""
     if target_path.exists() and shutil.which("getfacl"):
         acl_text = run(["getfacl", "-p", str(target_path)], check=False).strip()
-    summary = share_summary(project_id, db["users"])
+    summary = share_summary(project_id, db["users"], db.get("project_meta"))
     summary["subpath"] = clean_sub
     summary["entries"] = entries
     summary["acl"] = acl_text
@@ -722,7 +726,9 @@ def build_state_payload():
                 "ro_count": sum(1 for v in perms.values() if v == "ro"),
             }
         )
-    project_cards = [share_summary(p, db["users"]) for p in projects]
+    project_cards = [
+        share_summary(p, db["users"], db.get("project_meta")) for p in projects
+    ]
     job_items = [j for _, j in opslib.jobs()]
     has_active_job = any(j["status"] in ("Queued", "Running") for j in job_items)
     bstatus = opslib.repo_status()
@@ -910,6 +916,7 @@ def execute_locked(f, admin):
 
     if action == "project":
         p = normalize_project_code(one("project"))
+        desc = re.sub(r"[\x00-\x1f\x7f]+", " ", one("description")).strip()[:120]
         if not admin.valid_project_id(p):
             raise ValueError(
                 "Invalid project ID (use PRJ001..PRJ99999999, FINANCE, or LIBRARY)"
@@ -933,10 +940,30 @@ def execute_locked(f, admin):
             )
         admin.apply_project_acl(p)
         admin.db["projects"].append(p)
+        admin.db.setdefault("project_meta", {})
+        if desc:
+            admin.db["project_meta"][p] = {"description": desc}
         admin.save()
         admin.sync()
-        append_audit(f"Created project share '{p}'")
+        append_audit(
+            f"Created project share '{p}'" + (f" ({desc})" if desc else "")
+        )
         return {"message": f"Share '{p}' created with POSIX ACLs and SMB3 config."}
+
+    if action == "update-project":
+        p = one("project").strip().upper()
+        if not admin.valid_project_id(p) or p not in projects:
+            raise ValueError(f"Unknown project share '{p}'")
+        desc = re.sub(r"[\x00-\x1f\x7f]+", " ", one("description")).strip()[:120]
+        admin.db.setdefault("project_meta", {})
+        if desc:
+            admin.db["project_meta"][p] = {"description": desc}
+        else:
+            admin.db["project_meta"].pop(p, None)
+        admin.save()
+        admin.sync()
+        append_audit(f"Updated description for project '{p}'")
+        return {"message": f"Updated description for '{p}'."}
 
     if action == "delete-project":
         p = one("project").strip().upper()

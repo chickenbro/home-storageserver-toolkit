@@ -264,14 +264,11 @@
         <div class="card" style="margin-bottom:16px">
           <div class="toolbar" style="margin-bottom:0">
             <div class="toolbar-group">
-              <button type="button" class="btn" id="quick-prj-btn" data-quick-project="PRJ001">+ Create PRJ001</button>
-              <button type="button" class="btn btn-secondary" id="quick-finance-btn" data-quick-project="FINANCE">+ Create FINANCE</button>
-              <button type="button" class="btn btn-secondary" id="quick-library-btn" data-quick-project="LIBRARY">+ Create LIBRARY</button>
+              <input id="share-search-input" type="text" style="min-width:260px" placeholder="Search project code or description…">
             </div>
-            <form id="inline-create-project-form" class="toolbar-group">
-              <input id="inline-project-id" placeholder="Custom ID (e.g. PRJ010 or 10)" required>
-              <button type="submit" class="btn btn-secondary">Create Share</button>
-            </form>
+            <div class="toolbar-group">
+              <button type="button" class="btn" data-open-modal="create-project">+ Create Project</button>
+            </div>
           </div>
         </div>
         <div id="projects-grid"></div>

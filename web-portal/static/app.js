@@ -62,6 +62,7 @@
   if (!(activeView in VIEWS)) activeView = "dashboard";
 
   let userSearch = "";
+  let shareSearch = "";
   let userStatusFilter = "all";
   let backupTarget = "local";
   let lastHealthOutput = "";
@@ -308,12 +309,14 @@
       .map((p, idx) => {
         const pct = totalBytes > 0 ? ((p.total_bytes / totalBytes) * 100).toFixed(1) : "0.0";
         const color = CHART_COLORS[idx % CHART_COLORS.length];
-        const desc = p.id === "FINANCE" ? "Finance" : p.id === "LIBRARY" ? "Library" : "Project";
+        const desc =
+          p.description ||
+          (p.id === "FINANCE" ? "Finance" : p.id === "LIBRARY" ? "Library" : "Project");
         return `
           <div class="proj-break-row" data-browse-share="${escHtml(p.id)}" title="Click to browse files in ${escHtml(p.id)}">
             <div class="legend-left">
               <span class="swatch" style="background:${color}"></span>
-              <span style="font-weight:550;color:#f1f5f9">${escHtml(p.id)} - ${desc}</span>
+              <span style="font-weight:550;color:#f1f5f9">${escHtml(p.id)} - ${escHtml(desc)}</span>
             </div>
             <div style="color:var(--text-secondary)">${fmtBytes(p.total_bytes)} (${pct}%)</div>
           </div>
@@ -684,32 +687,37 @@
 
   /* Storage & Shares View */
   function renderShares() {
-    const existing = new Set(S.projects.map((p) => p.id));
-    $("#quick-prj-btn").textContent = "+ Create " + S.next_prj;
-    $("#quick-prj-btn").dataset.quickProject = S.next_prj;
-    $("#quick-finance-btn").disabled = existing.has("FINANCE");
-    $("#quick-finance-btn").textContent = existing.has("FINANCE") ? "✓ FINANCE Ready" : "+ Create FINANCE";
-    $("#quick-library-btn").disabled = existing.has("LIBRARY");
-    $("#quick-library-btn").textContent = existing.has("LIBRARY") ? "✓ LIBRARY Ready" : "+ Create LIBRARY";
-
     if (!S.projects.length) {
       $("#projects-grid").innerHTML =
-        '<div class="card"><div class="empty-state">No SMB shares created yet. Click <strong>+ Create PRJ001</strong>, <strong>FINANCE</strong>, or <strong>LIBRARY</strong> above.</div></div>';
+        '<div class="card"><div class="empty-state">No SMB project shares created yet. Click <strong>+ Create Project</strong> above to create your first share.</div></div>';
+      return;
+    }
+
+    const q = shareSearch.trim().toLowerCase();
+    const visibleProjects = S.projects.filter((p) => {
+      if (!q) return true;
+      return [p.id, p.description || "", p.kind || ""].join(" ").toLowerCase().includes(q);
+    });
+
+    if (!visibleProjects.length) {
+      $("#projects-grid").innerHTML =
+        '<div class="card"><div class="empty-state">No projects match your search filter.</div></div>';
       return;
     }
 
     const smbPrefix = S.lab ? "\\\\127.0.0.1\\" : "\\\\10.10.10.1\\";
     $("#projects-grid").innerHTML =
       '<div class="share-grid">' +
-      S.projects
+      visibleProjects
         .map((p) => {
           const unc = smbPrefix + p.id;
           return `
             <div class="share-card">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
-                <div>
+                <div style="min-width:0">
                   <div class="mono" style="font-size:17px;font-weight:700;color:#ffffff">${escHtml(p.id)}</div>
-                  <div style="font-size:12px;color:var(--text-secondary)">${escHtml(p.kind)}</div>
+                  <div style="font-size:13px;font-weight:550;color:#cbd5e1;margin-top:2px">${escHtml(p.description || p.kind)}</div>
+                  ${p.description ? `<div style="font-size:11.5px;color:var(--text-muted)">${escHtml(p.kind)}</div>` : ""}
                 </div>
                 <span class="badge badge-info">${p.item_count} items • ${fmtBytes(p.total_bytes)}</span>
               </div>
@@ -729,7 +737,8 @@
                     : '<span style="color:var(--text-muted)">None</span>'
                 }</div>
               </div>
-              <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px">
+              <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn btn-secondary btn-sm" data-edit-share="${escHtml(p.id)}">Edit</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-browse-share="${escHtml(p.id)}">Browse Files &amp; ACL</button>
                 <button type="button" class="btn btn-danger btn-sm" data-delete-share="${escHtml(p.id)}" ${p.item_count > 0 ? 'disabled title="Share contains data — cannot delete non-empty project"' : 'title="Delete this empty project share"'}>Delete</button>
               </div>
@@ -1374,10 +1383,14 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       items
         .map((it) => {
           const checked = selectedSet.has(it);
+          const pMeta = name === "projects" ? S.projects.find((x) => x.id === it) : null;
           return `
             <label class="check-tile ${checked ? "checked" : ""}">
               <input type="checkbox" name="${escHtml(name)}" value="${escHtml(it)}" ${checked ? "checked" : ""}>
-              <span>${escHtml(it)}</span>
+              <div style="min-width:0">
+                <div>${escHtml(it)}</div>
+                ${pMeta && pMeta.description ? `<div style="font-size:11px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(pMeta.description)}</div>` : ""}
+              </div>
             </label>
           `;
         })
@@ -1549,22 +1562,85 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
   }
 
   function showCreateProjectModal() {
+    const existing = new Set(S.projects.map((p) => p.id));
     openModal(
-      "Create SMB Share",
+      "Create Project Share",
       `
         <div class="field">
-          <label for="cp-id">Share ID</label>
-          <input id="cp-id" value="${escHtml(S.next_prj)}" placeholder="PRJ001, FINANCE, LIBRARY, or number" required>
-          <span class="field-hint">Automatically creates Linux RW/RO groups, applies 2770 + POSIX default ACLs, and reloads smbd.</span>
+          <label for="cp-type">Share Type</label>
+          <select id="cp-type">
+            <option value="standard">Standard Project (PRJ001, PRJ002…)</option>
+            <option value="FINANCE" ${existing.has("FINANCE") ? "disabled" : ""}>FINANCE — Accounting &amp; Director Share ${existing.has("FINANCE") ? "(Already exists)" : ""}</option>
+            <option value="LIBRARY" ${existing.has("LIBRARY") ? "disabled" : ""}>LIBRARY — Shared Read-Only Reference ${existing.has("LIBRARY") ? "(Already exists)" : ""}</option>
+          </select>
+        </div>
+        <div class="field" id="cp-id-wrap">
+          <label for="cp-id">Project Code</label>
+          <input id="cp-id" class="mono" value="${escHtml(S.next_prj)}" placeholder="e.g. PRJ001 or project number (5 -> PRJ005)" required>
+          <span class="field-hint">Format: <span class="mono">PRJ001..PRJ99999999</span> (or enter a number like <span class="mono">1</span>).</span>
+        </div>
+        <div class="field">
+          <label for="cp-desc">Project Name / Description</label>
+          <input id="cp-desc" maxlength="120" placeholder="e.g. Biệt thự Thảo Điền — Thiết kế 3D &amp; Kết cấu">
+          <span class="field-hint">Displayed on the Dashboard, Share Cards, and Windows SMB share comment.</span>
         </div>
       `,
       `
         <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
-        <button type="button" class="btn" id="cp-save">Create Share</button>
+        <button type="button" class="btn" id="cp-save">Create Project</button>
       `,
       (body, footer) => {
+        const typeSel = $("#cp-type", body);
+        const idWrap = $("#cp-id-wrap", body);
+        const idInput = $("#cp-id", body);
+        const descInput = $("#cp-desc", body);
+        typeSel.addEventListener("change", () => {
+          if (typeSel.value === "standard") {
+            idWrap.style.display = "flex";
+            idInput.value = S.next_prj;
+          } else {
+            idWrap.style.display = "none";
+            idInput.value = typeSel.value;
+            if (!descInput.value) {
+              descInput.value =
+                typeSel.value === "FINANCE"
+                  ? "Phòng Kế toán & Tài chính"
+                  : "Thư viện Tài liệu & Model dùng chung";
+            }
+          }
+        });
         $("#cp-save", footer).addEventListener("click", async (e) => {
-          await apiAction({ action: "project", project: $("#cp-id", body).value.trim() }, e.currentTarget);
+          const project = typeSel.value === "standard" ? idInput.value.trim() : typeSel.value;
+          const description = descInput.value.trim();
+          await apiAction({ action: "project", project, description }, e.currentTarget);
+          closeModal();
+        });
+      }
+    );
+  }
+
+  function showEditProjectModal(shareId) {
+    const p = S.projects.find((x) => x.id === shareId);
+    if (!p) return;
+    openModal(
+      "Edit Project — " + p.id,
+      `
+        <div class="field">
+          <label for="ep-desc">Project Name / Description</label>
+          <input id="ep-desc" maxlength="120" value="${escHtml(p.description || "")}" placeholder="Enter project name or description">
+        </div>
+      `,
+      `
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="button" class="btn" id="ep-save">Save Description</button>
+      `,
+      (body, footer) => {
+        const descInput = $("#ep-desc", body);
+        $("#ep-save", footer).addEventListener("click", async (e) => {
+          await apiAction(
+            { action: "update-project", project: p.id, description: descInput.value.trim() },
+            e.currentTarget
+          );
           closeModal();
         });
       }
@@ -1808,8 +1884,8 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       }
       return;
     }
-    if (el.dataset.quickProject) {
-      await apiAction({ action: "project", project: el.dataset.quickProject }, el);
+    if (el.dataset.editShare) {
+      showEditProjectModal(el.dataset.editShare);
       return;
     }
     if (el.dataset.deleteShare) {
@@ -1922,12 +1998,9 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     renderUsersAndMatrix();
   });
 
-  $("#inline-create-project-form")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const inp = $("#inline-project-id");
-    const btn = e.currentTarget.querySelector("button[type='submit']");
-    await apiAction({ action: "project", project: inp.value.trim() }, btn);
-    inp.value = "";
+  $("#share-search-input")?.addEventListener("input", (e) => {
+    shareSearch = e.target.value;
+    renderShares();
   });
 
   document.addEventListener("keydown", (e) => {

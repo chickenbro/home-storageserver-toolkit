@@ -128,8 +128,16 @@ def render_smb_conf(projects):
     )
     for p in projects:
         rw, ro = gs(p)
+        desc = (
+            str((db.get("project_meta") or {}).get(p, {}).get("description", ""))
+            .replace("\r", " ")
+            .replace("\n", " ")
+            .strip()[:120]
+        )
+        comment_line = f" comment = {desc}\n" if desc else ""
         text += (
             f"\n[{p}]\n"
+            f"{comment_line}"
             f" path = {B / p}\n"
             f" valid users = @{rw} @{ro}\n"
             f" read only = yes\n"
@@ -384,6 +392,8 @@ def remove_empty_project(p):
     else:
         call("zfs", "destroy", "-r", "storage/projects/" + p)
     db["projects"] = [x for x in db["projects"] if x != p]
+    if isinstance(db.get("project_meta"), dict):
+        db["project_meta"].pop(p, None)
     for uobj in db["users"].values():
         if p in uobj.get("projects", []):
             uobj["projects"].remove(p)

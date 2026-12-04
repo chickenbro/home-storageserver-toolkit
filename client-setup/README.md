@@ -15,3 +15,7 @@ Check VPN handshake and Test-NetConnection 10.10.10.1 -Port 445. If Windows repo
 
 ## Scope
 Windows 10/11, administrator needed only for installation. CAD software/licenses and per-user VPN configuration are not bundled. No private keys or passwords in this folder. Windows integration testing pending.
+
+## Docker Lab on the same Windows PC
+Run docker-lab/lab.sh menu 1. Run install.cmd and select 2 (Docker Lab), then connect-storage.cmd option 3. This runs Samba's smbclient inside the lab container using the supplied SMB credentials, without VPN. Files in the test shell are container-local, not Windows files. Docker access is for lab administrators only.
+For native Explorer mapping, optionally start lab menu 11 (Compose 2.24.4+ required). This publishes TCP445 on loopback only, replacing port 1445. Then connect-storage.cmd option 2 maps the share. Windows Server service or Docker Desktop may prevent binding TCP445; do not disable Windows security/services to force it. Use option 3 instead. Never expose lab SMB to LAN/Internet. Production uses option 1 and the original VPN route check. Windows tests pending.

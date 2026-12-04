@@ -624,10 +624,19 @@ def vpn_telemetry():
     for pub in all_pubs:
         name, conf_ip = named_by_pub.get(pub, (pub[:10], ""))
         live = live_by_pub.get(pub, {})
+        mode_file = pathlib.Path(f"/etc/wireguard/clients/{name}.mode")
+        peer_scope = "storage"
+        if mode_file.is_file():
+            try:
+                if mode_file.read_text().strip() == "lan":
+                    peer_scope = "lan"
+            except OSError:
+                pass
         peers.append(
             {
                 "name": name,
                 "public_key": pub,
+                "scope": peer_scope,
                 "allowed_ips": live.get("allowed_ips") or conf_ip,
                 "endpoint": live.get("endpoint", ""),
                 "handshake_age": live.get("handshake_age", "Never"),
@@ -773,7 +782,7 @@ def execute(f):
         "vpn-status",
     ):
         return execute_lab_vpn(action, f)
-    if not LAB and action in ("vpn-add", "vpn-revoke"):
+    if not LAB and action in ("vpn-add", "vpn-revoke", "vpn-set-scope"):
         return execute_prod_vpn(action, f)
     if action in opslib.ACTIONS:
         res = opslib.submit(action, f)
@@ -1085,6 +1094,41 @@ def execute_lab_vpn(action, f):
     raise ValueError(f"Unsupported VPN action '{action}'")
 
 
+def _detect_lan_cidr():
+    cidr_file = pathlib.Path("/etc/wireguard/lan_cidr")
+    if cidr_file.is_file():
+        val = cidr_file.read_text(errors="ignore").strip()
+        if val:
+            return val
+    nft_file = pathlib.Path("/etc/nftables.d/storage.nft")
+    if nft_file.is_file():
+        for ln in nft_file.read_text(errors="ignore").splitlines():
+            if "tcp dport 445 accept" in ln and "ip saddr" in ln:
+                parts = ln.split()
+                if "saddr" in parts:
+                    return parts[parts.index("saddr") + 1]
+    return ""
+
+
+def _admin_vpn_ips():
+    ips = set()
+    clients_dir = pathlib.Path("/etc/wireguard/clients")
+    if not clients_dir.is_dir():
+        return ips
+    for mf in clients_dir.glob("*.mode"):
+        try:
+            if mf.read_text().strip() != "lan":
+                continue
+            cf = clients_dir / f"{mf.stem}.conf"
+            if cf.is_file():
+                for ln in cf.read_text(errors="ignore").splitlines():
+                    if ln.startswith("Address = "):
+                        ips.add(ln.partition(" = ")[2].split("/")[0].strip())
+        except OSError:
+            continue
+    return ips
+
+
 def execute_prod_vpn(action, f):
     def one(k):
         vals = f.get(k, [""])
@@ -1092,6 +1136,9 @@ def execute_prod_vpn(action, f):
 
     if action == "vpn-add":
         name, octet, host = one("peer"), one("octet"), one("hostname")
+        scope = one("scope") or "storage"
+        if scope not in ("storage", "lan"):
+            raise ValueError("Invalid VPN access scope")
         if (
             not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name)
             or not octet.isdecimal()
@@ -1103,12 +1150,66 @@ def execute_prod_vpn(action, f):
             )
         if pathlib.Path(f"/etc/wireguard/clients/{name}.conf").exists():
             raise ValueError(f"Peer '{name}' already exists")
+        cmd_mode = "add-lan" if scope == "lan" else "add"
         run(
             ["bash", str(opslib.ROOT / "scripts/wireguard.sh")],
-            data=f"add\n{name}\n{octet}\n{host}\nn\n",
+            data=f"{cmd_mode}\n{name}\n{octet}\n{host}\nn\n",
         )
-        append_audit(f"Added WireGuard peer '{name}' (10.10.10.{int(octet)}/32)")
-        return {"message": f"Created WireGuard peer '{name}' (10.10.10.{int(octet)}/32). Click Download .conf to save."}
+        append_audit(
+            f"Added WireGuard peer '{name}' (10.10.10.{int(octet)}/32, scope={scope})"
+        )
+        return {
+            "message": f"Created {'Admin LAN' if scope == 'lan' else 'Storage-only'} peer '{name}' (10.10.10.{int(octet)}/32)."
+        }
+
+    if action == "vpn-set-scope":
+        name = one("peer")
+        scope = one("scope")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name) or scope not in (
+            "storage",
+            "lan",
+        ):
+            raise ValueError("Invalid peer or scope")
+        cf = pathlib.Path(f"/etc/wireguard/clients/{name}.conf")
+        mf = pathlib.Path(f"/etc/wireguard/clients/{name}.mode")
+        if not cf.is_file():
+            raise ValueError(f"Peer '{name}' config not found")
+        lan_cidr = _detect_lan_cidr()
+        if scope == "lan" and not lan_cidr:
+            raise ValueError("LAN CIDR not found in /etc/nftables.d/storage.nft")
+        new_allowed = f"10.10.10.1/32, {lan_cidr}" if scope == "lan" else "10.10.10.1/32"
+        vip = ""
+        updated_lines = []
+        for ln in cf.read_text(encoding="utf-8").splitlines():
+            if ln.startswith("Address = "):
+                vip = ln.partition(" = ")[2].split("/")[0].strip()
+            if ln.startswith("AllowedIPs = "):
+                updated_lines.append(f"AllowedIPs = {new_allowed}")
+            else:
+                updated_lines.append(ln)
+        cf.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
+        mf.write_text(scope + "\n", encoding="utf-8")
+        if vip and shutil.which("nft"):
+            nft_op = "add" if scope == "lan" else "delete"
+            subprocess.run(
+                [
+                    "nft",
+                    nft_op,
+                    "element",
+                    "inet",
+                    "storage_guard",
+                    "admin_vpn",
+                    f"{{ {vip} }}",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        append_audit(f"Updated WireGuard peer '{name}' scope to '{scope}'")
+        return {
+            "message": f"Updated '{name}' to {'Admin Full LAN' if scope == 'lan' else 'Storage-Only'}. Re-scan QR or re-import .conf on device to apply new routes."
+        }
+
     if action == "vpn-revoke":
         name = one("peer")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name):
@@ -1219,8 +1320,10 @@ class Handler(BaseHTTPRequestHandler):
         hosts = {
             f"localhost:{port}",
             f"127.0.0.1:{port}",
+            f"10.10.10.1:{port}",
             "localhost:8080",
             "127.0.0.1:8080",
+            "10.10.10.1:8080",
         }
         extra = os.environ.get("PORTAL_ALLOWED_HOSTS", "")
         for item in extra.split(","):
@@ -1235,7 +1338,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             addr = ipaddress.ip_address(self.client_address[0])
             if addr in ipaddress.ip_network("10.10.10.0/24"):
-                return False
+                return str(addr) in _admin_vpn_ips()
             return addr.is_loopback or addr.is_private
         except ValueError:
             return False

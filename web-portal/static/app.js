@@ -857,13 +857,18 @@
               (p) => `
               <tr>
                 <td>
-                  <div style="display:flex;align-items:center;gap:7px">
+                  <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
                     <span class="mono" style="font-weight:650;color:#ffffff">${escHtml(p.name)}</span>
-                    ${p.active_in_lab ? '<span class="badge badge-info">vpn-client container</span>' : ""}
+                    ${
+                      p.scope === "lan"
+                        ? '<span class="badge badge-warn">Admin LAN</span>'
+                        : '<span class="badge badge-info">Storage Only</span>'
+                    }
+                    ${p.active_in_lab ? '<span class="badge badge-info">vpn-client</span>' : ""}
                   </div>
                 </td>
                 <td><span class="badge badge-proj">${escHtml(p.allowed_ips)}</span></td>
-                <td class="mono" style="font-size:12px;color:var(--text-secondary)" title="${escHtml(p.public_key)}">${escHtml(p.public_key.slice(0, 16))}…</td>
+                <td class="mono" style="font-size:12px;color:var(--text-secondary)" title="${escHtml(p.public_key)}">${escHtml(p.public_key.slice(0, 14))}…</td>
                 <td class="mono" style="font-size:12px;color:var(--text-secondary)">${escHtml(p.endpoint || "—")}</td>
                 <td>
                   <span class="badge ${p.connected ? "badge-active" : "badge-none"}">
@@ -875,6 +880,11 @@
                 </td>
                 <td>
                   <div class="row-actions">
+                    ${
+                      !S.lab && p.has_conf
+                        ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-scope-peer="${escHtml(p.name)}" data-vpn-next-scope="${p.scope === "lan" ? "storage" : "lan"}">${p.scope === "lan" ? "Set Storage-Only" : "Grant LAN Access"}</button>`
+                        : ""
+                    }
                     ${
                       S.lab && p.has_conf && !p.active_in_lab
                         ? `<button type="button" class="btn btn-secondary btn-sm" data-vpn-switch="${escHtml(p.name)}">Connect Lab Client</button>`
@@ -940,8 +950,16 @@
         </div>
         <form id="vpn-add-form" class="toolbar-group">
           <input name="peer" placeholder="Peer name (e.g. laptop-thang)" required>
-          <input name="octet" type="number" min="2" max="254" value="${vpn.next_octet || 3}" style="width:150px" title="10.10.10.X/32" required>
+          <input name="octet" type="number" min="2" max="254" value="${vpn.next_octet || 3}" style="width:120px" title="10.10.10.X/32" required>
           <input name="hostname" value="${escHtml(vpn.default_endpoint || "")}" placeholder="${S.lab ? "Endpoint (e.g. 127.0.0.1)" : "office.duckdns.org"}" required>
+          ${
+            !S.lab
+              ? `<select name="scope" title="VPN Access Mode">
+                   <option value="storage">Storage Only (10.10.10.1:445 — Employee)</option>
+                   <option value="lan">Admin Full LAN + Portal (192.168.1.0/24)</option>
+                 </select>`
+              : ""
+          }
           <button type="submit" class="btn">+ Add Peer</button>
         </form>
       </div>
@@ -984,6 +1002,7 @@
           peer: String(fd.get("peer") || "").trim(),
           octet: String(fd.get("octet") || "").trim(),
           hostname: String(fd.get("hostname") || "").trim(),
+          scope: String(fd.get("scope") || "storage").trim(),
         },
         btn
       );
@@ -1870,6 +1889,17 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     if (el.dataset.vpnSwitch) {
       await apiAction({ action: "vpn-activate-client", peer: el.dataset.vpnSwitch }, el);
       setTimeout(() => refreshState(true), 2200);
+      return;
+    }
+    if (el.dataset.vpnScopePeer) {
+      await apiAction(
+        {
+          action: "vpn-set-scope",
+          peer: el.dataset.vpnScopePeer,
+          scope: el.dataset.vpnNextScope,
+        },
+        el
+      );
       return;
     }
     if (el.dataset.quickAction) {

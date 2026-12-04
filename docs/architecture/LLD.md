@@ -46,13 +46,17 @@ flowchart TB
 Mountpoints /storage/projects and /archive. ZFS ashift=12, lz4, POSIX ACL, xattr=sa for projects, autotrim on active pool. Wizard enumerates disks, partitions, serials, signatures, holders and by-id; rechecks identity and SMART before creation, no force. Existing disks with signatures are locked. Keep capacity below 80%.
 
 ## Access control
-| Role | Project access |
-|---|---|
-| Director | RW all |
-| Project Manager / Designer | RW assigned; RO LIBRARY |
-| Viewer | RO assigned; RO LIBRARY |
-| Accountant | RW FINANCE |
-| System Admin / Backup Operator | No automatic SMB access |
+| Role | Assigned project | Other project | FINANCE | LIBRARY |
+|---|---|---|---|---|
+| System Admin | NONE | NONE | NONE | NONE |
+| Director | RW | RW | RW | RW |
+| Project Manager | RW | NONE | NONE | RO |
+| Designer | RW | NONE | NONE | RO |
+| Viewer | RO | NONE | NONE | RO |
+| Accountant | NONE | NONE | RW | NONE |
+| Backup Operator | NONE | NONE | NONE | NONE |
+
+Multiple roles and project assignments can be selected by comma-separated numbers. Effective access is the maximum of all role grants (RW > RO > NONE); disabled accounts override every grant. Project assignments are account-wide, not per-role. System Admin and Backup Operator labels do not grant OS privileges. Removing a role recalculates access from remaining roles. Revoke VPN separately and verify active sessions.
 
 Per-project Linux groups st_PROJECT_rw/ro (lowercase), inherited ACL, Samba valid users and write list. State /var/lib/toolkit/state.json. Disable SMB and revoke VPN separately; check existing sessions.
 

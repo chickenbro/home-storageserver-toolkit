@@ -55,6 +55,7 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
         self.portal.PROJECTS_DIR = self.projects_dir
         self.portal.WG_CLIENTS_DIR = self.wg_clients_dir
         self.portal.CLIENT_EXTRAS_DIR = base / "extras"
+        self.portal.SECRETS_FILE = self.toolkit_dir / "client-secrets.json"
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.portal.Handler)
         self.port = self.server.server_port
@@ -308,42 +309,24 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
             self.assertEqual(resp_kit.getheader("Content-Type"), "application/zip")
             with zipfile.ZipFile(io.BytesIO(kit_bytes), "r") as zf:
                 names = set(zf.namelist())
-                self.assertIn(
-                    "designer01-storage-kit/1-VPN-WireGuard/designer01.conf", names
-                )
-                self.assertIn(
-                    "designer01-storage-kit/2-Windows/Mount-Storage-Windows.bat", names
-                )
-                self.assertIn(
-                    "designer01-storage-kit/2-Windows/Reset-SMB-Password.bat", names
-                )
-                self.assertIn(
-                    "designer01-storage-kit/3-macOS/1-Click-Open-Storage.inetloc", names
-                )
-                self.assertIn(
-                    "designer01-storage-kit/3-macOS/PRJ001.inetloc", names
-                )
-                self.assertIn(
-                    "designer01-storage-kit/3-macOS/FINANCE.inetloc", names
-                )
-                self.assertIn(
-                    "designer01-storage-kit/3-macOS/Mount-All-Shares.command", names
-                )
-                win_bat = zf.read(
-                    "designer01-storage-kit/2-Windows/Mount-Storage-Windows.bat"
-                )
+                self.assertIn("designer01-storage-kit/designer01.conf", names)
+                self.assertIn("designer01-storage-kit/Mount-Windows.bat", names)
+                self.assertIn("designer01-storage-kit/Mount-macOS.inetloc", names)
+                self.assertIn("designer01-storage-kit/Mount-macOS.command", names)
+                win_bat = zf.read("designer01-storage-kit/Mount-Windows.bat")
                 self.assertFalse(win_bat.startswith(b"\xef\xbb\xbf"))
                 self.assertIn(b"\r\n", win_bat)
                 self.assertIn(b"10.10.10.1", win_bat)
+                self.assertIn(b"DesignerStrongPassword1!", win_bat)
                 self.assertIn(b"'PRJ001'", win_bat)
+                self.assertNotIn(b"Test-StoragePort", win_bat)
 
-                mac_info = zf.getinfo(
-                    "designer01-storage-kit/3-macOS/Mount-All-Shares.command"
-                )
+                mac_info = zf.getinfo("designer01-storage-kit/Mount-macOS.command")
                 self.assertEqual((mac_info.external_attr >> 16) & 0o111, 0o111)
                 mac_cmd = zf.read(mac_info)
                 self.assertNotIn(b"\r\n", mac_cmd)
-                self.assertIn(b"smb://${URL_USER}@${SERVER_IP}", mac_cmd)
+                self.assertIn(b"DesignerStrongPassword1%21", mac_cmd)
+                self.assertIn(b"smb://${CRED}@${SERVER}", mac_cmd)
 
             # 5. Disable user -> all effective permissions drop to none & kit export blocked
             resp_dis, raw_dis = self._request(

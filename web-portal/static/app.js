@@ -909,7 +909,7 @@
                            <a class="btn btn-secondary btn-sm" style="text-decoration:none" href="/api/vpn-config?peer=${encodeURIComponent(p.name)}&download=1" download="${escHtml(p.name)}.conf">⬇ .conf</a>
                            ${
                              S.users.some((u) => u.username === p.name && !u.disabled)
-                               ? `<a class="btn btn-sm" style="text-decoration:none" href="/api/client-kit?user=${encodeURIComponent(p.name)}&peer=${encodeURIComponent(p.name)}" download="${escHtml(p.name)}-storage-kit.zip" title="Download VPN + 1-Click Windows/macOS Mount ZIP">📦 Kit (.zip)</a>`
+                               ? `<button type="button" class="btn btn-sm" data-kit-user="${escHtml(p.name)}" title="Download VPN + 1-Click Windows/macOS Mount ZIP">📦 Kit (.zip)</button>`
                                : ""
                            }`
                         : ""
@@ -1563,6 +1563,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     const availPeers = (vpn.peers || []).filter((p) => p.has_conf);
     const matchingPeer = availPeers.find((p) => p.name === username);
     const selectedDefaultPeer = matchingPeer ? matchingPeer.name : "";
+    const hasPw = Boolean(u.has_saved_password || newlySetPassword);
 
     const shareBadges = S.projects
       .map((p) => {
@@ -1578,9 +1579,22 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         <div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <div>
             <strong>✅ User <span class="mono">${escHtml(username)}</span> is ready!</strong><br>
-            <span style="font-size:12.5px">Send this <span class="mono">.zip</span> kit + SMB password to the user.</span>
+            <span style="font-size:12.5px">SMB password is saved inside the mount scripts — client only needs to import VPN &amp; double-click!</span>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="ck-copy-creds">📋 Copy Credentials</button>
+        </div>
+      `
+      : "";
+
+    const missingPwBox = !hasPw
+      ? `
+        <div class="banner error" style="margin-bottom:10px">
+          <div style="margin-bottom:8px"><strong>Set SMB Password Once:</strong> Account <span class="mono">${escHtml(username)}</span> was created before auto-script credentials were enabled. Enter/generate its SMB password below so the mount script includes it:</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <input id="ck-pw-in" type="text" style="flex:1;min-width:180px" placeholder="12–128 char SMB password">
+            <button type="button" class="btn btn-secondary btn-sm" id="ck-pw-gen">Generate</button>
+            <button type="button" class="btn btn-sm" id="ck-pw-save">Save Password</button>
+          </div>
         </div>
       `
       : "";
@@ -1612,31 +1626,36 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       "Client Onboarding Kit (.zip) — " + username,
       `
         ${credBanner}
+        ${missingPwBox}
         <div class="field">
           <label for="ck-peer">Bundled WireGuard VPN Profile</label>
           <select id="ck-peer">${peerOptions}</select>
           ${quickCreateVpnHtml}
         </div>
         <div class="preview-box">
-          <div style="font-size:11px;font-weight:650;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase">Authorized Shares Mapped on Double-Click</div>
-          <div class="pill-list">${shareBadges || '<span style="font-size:12.5px;color:var(--text-muted)">No SMB shares currently assigned (dynamic discovery enabled).</span>'}</div>
+          <div style="font-size:11px;font-weight:650;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase">Authorized Shares Mounted Automatically</div>
+          <div class="pill-list">${shareBadges || '<span style="font-size:12.5px;color:var(--text-muted)">Dynamic SMB share discovery enabled.</span>'}</div>
         </div>
         <div class="preview-box" style="font-size:12.5px;color:var(--text-secondary);line-height:1.65">
           <div style="font-size:11px;font-weight:650;color:#ffffff;margin-bottom:4px;text-transform:uppercase">Included in <span class="mono">${escHtml(username)}-storage-kit.zip</span></div>
-          <div>• <span class="mono">1-VPN-WireGuard/</span> — Split-tunnel <span class="mono">.conf</span> + mobile QR <span class="mono">.svg</span></div>
-          <div>• <span class="mono">2-Windows/Mount-Storage-Windows.bat</span> — 1-click check VPN, save Credential Manager, map persistent <span class="mono">Z:/Y:/X:</span> drives &amp; Desktop shortcut</div>
-          <div>• <span class="mono">3-macOS/1-Click-Open-Storage.inetloc</span> &amp; <span class="mono">Mount-All-Shares.command</span> — Native Finder Keychain mounter</div>
-          <div>• <span class="mono">HUONG-DAN-KET-NOI.txt</span> — Step-by-step Vietnamese guide for Windows &amp; macOS</div>
+          <div>• <span class="mono">${escHtml(selectedDefaultPeer || username)}.conf</span> (+ QR <span class="mono">.svg</span>) — WireGuard VPN config</div>
+          <div>• <span class="mono">Mount-Windows.bat</span> — 1-click Windows mount (username &amp; password pre-configured)</div>
+          <div>• <span class="mono">Mount-macOS.inetloc</span> &amp; <span class="mono">Mount-macOS.command</span> — 1-click macOS Finder mount (password pre-configured)</div>
         </div>
       `,
       `
         <button type="button" class="btn btn-secondary" data-close-modal>Close</button>
-        <a class="btn" id="ck-download-link" style="text-decoration:none" href="/api/client-kit?user=${encodeURIComponent(username)}${selectedDefaultPeer ? "&peer=" + encodeURIComponent(selectedDefaultPeer) : "&peer=__none__"}" download="${escHtml(username)}-storage-kit.zip">⬇ Download ${escHtml(username)}-storage-kit.zip</a>
+        ${
+          hasPw
+            ? `<a class="btn" id="ck-download-link" style="text-decoration:none" href="/api/client-kit?user=${encodeURIComponent(username)}${selectedDefaultPeer ? "&peer=" + encodeURIComponent(selectedDefaultPeer) : "&peer=__none__"}" download="${escHtml(username)}-storage-kit.zip">⬇ Download ${escHtml(username)}-storage-kit.zip</a>`
+            : `<button type="button" class="btn" disabled title="Save SMB password above first">⬇ Download ${escHtml(username)}-storage-kit.zip</button>`
+        }
       `,
       (body, footer) => {
         const peerSel = $("#ck-peer", body);
         const dlLink = $("#ck-download-link", footer);
         const syncHref = () => {
+          if (!dlLink) return;
           const val = peerSel.value;
           dlLink.href =
             "/api/client-kit?user=" +
@@ -1646,6 +1665,20 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         };
         peerSel.addEventListener("change", syncHref);
         syncHref();
+
+        $("#ck-pw-gen", body)?.addEventListener("click", () => {
+          const inp = $("#ck-pw-in", body);
+          if (inp) {
+            inp.value = generateStrongPassword();
+            copyText(inp.value);
+            toast("Generated 20-char password (copied)", "info");
+          }
+        });
+        $("#ck-pw-save", body)?.addEventListener("click", async (ev) => {
+          const val = ($("#ck-pw-in", body)?.value || "").trim();
+          await apiAction({ action: "password", user: username, password: val }, ev.currentTarget);
+          showClientKitModal(username, val);
+        });
 
         $("#ck-copy-creds", body)?.addEventListener("click", () => {
           const srv = S.lab && !vpn.enabled ? "127.0.0.1" : "10.10.10.1";

@@ -36,6 +36,7 @@ AUDIT_LOG = pathlib.Path("/var/lib/toolkit/audit.log")
 PROJECTS_DIR = pathlib.Path("/storage/projects")
 WG_CLIENTS_DIR = pathlib.Path("/etc/wireguard/clients")
 CLIENT_EXTRAS_DIR = pathlib.Path("/var/lib/toolkit/client-extras")
+SECRETS_FILE = pathlib.Path("/var/lib/toolkit/client-secrets.json")
 STATIC_DIR = (
     _HERE / "static"
     if (_HERE / "static").is_dir()
@@ -719,6 +720,28 @@ def render_qr_data_uri(conf_text):
     return f"data:image/svg+xml;base64,{b64}"
 
 
+def read_client_secrets():
+    if not SECRETS_FILE.is_file():
+        return {}
+    try:
+        data = json.loads(SECRETS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_client_secret(username, password):
+    SECRETS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    secrets_map = read_client_secrets()
+    secrets_map[username] = password
+    tmp_file = SECRETS_FILE.with_suffix(".tmp")
+    fd = os.open(str(tmp_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(secrets_map, fh, indent=2)
+    os.chmod(tmp_file, 0o600)
+    tmp_file.replace(SECRETS_FILE)
+
+
 def build_user_kit_bytes(username, requested_peer=""):
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", username or ""):
         raise ValueError("Invalid username")
@@ -728,6 +751,11 @@ def build_user_kit_bytes(username, requested_peer=""):
     uobj = db["users"][username]
     if uobj.get("disabled"):
         raise ValueError(f"Cannot export onboarding kit for disabled user '{username}'")
+    saved_pw = read_client_secrets().get(username, "")
+    if not saved_pw:
+        raise ValueError(
+            f"No saved SMB password for '{username}' yet. Click 'Password' to set a password first."
+        )
 
     peer_name = ""
     conf_text = ""
@@ -744,6 +772,7 @@ def build_user_kit_bytes(username, requested_peer=""):
 
     zip_bytes = onboardlib.build_client_kit_zip(
         username=username,
+        password=saved_pw,
         user_record=uobj,
         projects_list=list(db["projects"]),
         project_meta=db.get("project_meta"),
@@ -762,6 +791,7 @@ def build_user_kit_bytes(username, requested_peer=""):
 
 def build_state_payload():
     db = state()
+    secrets_map = read_client_secrets()
     projects = list(db["projects"])
     users_list = []
     for uname in sorted(db["users"]):
@@ -777,6 +807,7 @@ def build_state_payload():
                 "rw_count": sum(1 for v in perms.values() if v == "rw"),
                 "ro_count": sum(1 for v in perms.values() if v == "ro"),
                 "has_vpn_peer": (WG_CLIENTS_DIR / f"{uname}.conf").is_file(),
+                "has_saved_password": bool(secrets_map.get(uname)),
             }
         )
     project_cards = [
@@ -952,6 +983,7 @@ def execute_locked(f, admin):
         }
         admin.save()
         admin.sync()
+        save_client_secret(user, pw)
         append_audit(
             f"Created user '{user}' roles={selected_roles} projects={selected_projects}"
         )
@@ -1010,6 +1042,7 @@ def execute_locked(f, admin):
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
+        save_client_secret(user, pw)
         append_audit(f"Reset SMB password for '{user}'")
         return {"message": f"SMB password updated for '{user}'."}
 

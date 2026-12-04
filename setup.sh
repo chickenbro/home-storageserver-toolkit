@@ -29,25 +29,25 @@ wizard() {
  read -rp 'Cai giao dien desktop? [y/N] ' a
  if [[ $a == y ]]; then apt-get install -y xfce4 lightdm; fi
  bash scripts/ups.sh
- echo 'Tiep theo: sudo bash operation.sh (menu 12, 19, 17, 13).'
+ echo 'Tiep theo: sudo bash operation.sh (menu 1, 4, 6, 3).'
 }
 while true; do
 cat <<'MENU'
 ========== STORAGE SETUP ==========
-14. Cai dat may moi
-1. Cai cong cu
-2. Chon o dia
-3. Firewall
-4. Samba
-5. WireGuard
-6. DuckDNS
-7. Snapshot
-8. Google Drive
-9. Cockpit
-10. Desktop
-11. UPS
-15. Giam sat
-20. Kiem tra phan cung
+1. Cai dat may moi
+2. Cai cong cu
+3. Chon o dia
+4. Firewall
+5. Samba
+6. WireGuard
+7. DuckDNS
+8. Snapshot
+9. Google Drive
+10. Cockpit
+11. Desktop
+12. UPS
+13. Giam sat
+14. Kiem tra phan cung
 0. Thoat
 MENU
 read -rp 'Chon so: ' n || exit 0
@@ -56,11 +56,11 @@ set +e
 (
  set -euo pipefail
  case "$n" in
- 1) packages;; 2) python3 scripts/storage.py;; 3) bash scripts/firewall.sh;; 4) samba;;
- 5) bash scripts/wireguard.sh;; 6) bash duckdns/install.sh;; 7) bash scripts/snapshot.sh;;
- 8) bash scripts/backup.sh;; 9) systemctl enable --now cockpit.socket;;
- 10) apt-get install -y xfce4 lightdm;; 11) bash scripts/ups.sh;;
- 14) wizard;; 15) bash scripts/monitor.sh;; 20) preflight;;
+ 2) packages;; 3) python3 scripts/storage.py;; 4) bash scripts/firewall.sh;; 5) samba;;
+ 6) bash scripts/wireguard.sh;; 7) bash duckdns/install.sh;; 8) bash scripts/snapshot.sh;;
+ 9) bash scripts/backup.sh;; 10) systemctl enable --now cockpit.socket;;
+ 11) apt-get install -y xfce4 lightdm;; 12) bash scripts/ups.sh;;
+ 1) wizard;; 13) bash scripts/monitor.sh;; 14) preflight;;
  *) echo 'Lua chon khong hop le'; exit 2;;
  esac
 )

@@ -1,0 +1,5 @@
+# Local Storage Management Portal (MVP)
+Production: after setup, run sudo bash web-portal/start.sh on the server console. Enter a unique password of at least 16 characters. Open http://localhost:8080 in the local browser, username admin. Stop with Ctrl+C. No public or LAN binding. Do not use over untrusted networks.
+Docker Lab: start menu 12, then open http://localhost:8080 on the same PC. Password prompted by menu. Keep terminal open; Ctrl+C stops portal. Docker port is bound to loopback. Lab container peers may reach the authenticated endpoint; use only trusted isolated lab containers.
+Features: users, projects, multi-role and multi-project assignments, disable/enable, effective permissions, health, production backup trigger and logs. Existing CLI state and lock reused. No separate database.
+Not implemented: graphical disk setup, VPN provisioning, OAuth, restore, job progress, password reset, audit UI. Use existing CLI menus. This is a root-running local-only prototype, not a production-ready remote admin service. No TLS; never expose port 8080. Integration/security tests pending.

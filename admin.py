@@ -7,6 +7,7 @@ import os
 import pathlib as P
 import re
 import shutil
+import signal
 import subprocess as s
 import sys
 import tempfile
@@ -125,6 +126,20 @@ def render_smb_conf(projects):
         " access based share enum = yes\n"
         " load printers = no\n"
         " disable spoolss = yes\n"
+        "\n[STORAGE]\n"
+        " comment = Storage Server Virtual Drive\n"
+        f" path = {B}\n"
+        " valid users = @st_users\n"
+        " read only = no\n"
+        " hide unreadable = yes\n"
+        " hide dot files = yes\n"
+        " inherit acls = yes\n"
+        " create mask = 0660\n"
+        " force create mode = 0660\n"
+        " directory mask = 2770\n"
+        " force directory mode = 2770\n"
+        " map archive = no\n"
+        " guest ok = no\n"
     )
     for p in projects:
         rw, ro = gs(p)
@@ -175,8 +190,56 @@ def defpersist():
             shutil.copy2("/etc/" + n, "/accounts/" + n)
 
 
+def refresh_smb_sessions(affected_users):
+    if not shutil.which("smbcontrol"):
+        return
+    s.run(
+        ["smbcontrol", "smbd", "reload-config"],
+        stdout=s.DEVNULL,
+        stderr=s.DEVNULL,
+        check=False,
+    )
+    for sh in ["STORAGE", *db["projects"]]:
+        s.run(
+            ["smbcontrol", "smbd", "close-share", sh],
+            stdout=s.DEVNULL,
+            stderr=s.DEVNULL,
+            check=False,
+        )
+    if not affected_users or not shutil.which("smbstatus"):
+        return
+    master_pid = ""
+    pid_file = P.Path("/run/samba/smbd.pid")
+    if pid_file.is_file():
+        master_pid = pid_file.read_text(errors="ignore").strip()
+    res = s.run(
+        ["smbstatus", "-j"],
+        stdout=s.PIPE,
+        stderr=s.DEVNULL,
+        text=True,
+        check=False,
+    )
+    if res.returncode == 0 and res.stdout:
+        try:
+            j = json.loads(res.stdout)
+            for sess in (j.get("sessions") or {}).values():
+                uname = sess.get("username", "")
+                pid = str((sess.get("server_id") or {}).get("pid", "")).strip()
+                if uname in affected_users and pid.isdigit() and pid != master_pid:
+                    try:
+                        os.kill(int(pid), signal.SIGTERM)
+                    except OSError:
+                        pass
+        except ValueError:
+            pass
+
+
 def sync():
     P.Path("/run/samba").mkdir(parents=True, exist_ok=True)
+    group("st_users")
+    if B.exists():
+        call("chown", "root:st_users", str(B))
+        call("chmod", "0750", str(B))
     for p in db["projects"]:
         rw, ro = gs(p)
         group(rw)
@@ -185,31 +248,43 @@ def sync():
             (B / p).mkdir(parents=True, exist_ok=True)
         if (B / p).exists():
             apply_project_acl(p)
+    changed_users = set()
     for u, x in db["users"].items():
         if not user_exists(u):
             if local:
                 call("useradd", "-M", "-s", "/usr/sbin/nologin", u)
             else:
                 continue
+        is_disabled = bool(x.get("disabled"))
         s.run(
-            ["smbpasswd", "-d" if x.get("disabled") else "-e", u],
+            ["smbpasswd", "-d" if is_disabled else "-e", u],
             stdout=s.DEVNULL,
             stderr=s.DEVNULL,
             check=False,
         )
         current_groups = set(out("id", "-nG", u).split())
+        want_base = not is_disabled
+        has_base = "st_users" in current_groups
+        if want_base and not has_base:
+            call("usermod", "-aG", "st_users", u)
+            changed_users.add(u)
+        elif has_base and not want_base:
+            s.run(["gpasswd", "-d", u, "st_users"], stdout=s.DEVNULL, check=True)
+            changed_users.add(u)
         for p in db["projects"]:
             for g, m in zip(gs(p), ["rw", "ro"]):
                 has = g in current_groups
                 want = mode(x, p) == m
                 if want and not has:
                     call("usermod", "-aG", g, u)
+                    changed_users.add(u)
                 if has and not want:
                     s.run(
                         ["gpasswd", "-d", u, g],
                         stdout=s.DEVNULL,
                         check=True,
                     )
+                    changed_users.add(u)
     text = render_smb_conf(db["projects"])
     C.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=C.parent, delete=False) as f:
@@ -224,20 +299,7 @@ def sync():
     finally:
         if os.path.exists(name):
             os.unlink(name)
-    if P.Path("/run/samba/smbd.pid").exists():
-        s.run(
-            ["smbcontrol", "smbd", "reload-config"],
-            stdout=s.DEVNULL,
-            stderr=s.DEVNULL,
-            check=False,
-        )
-        for p in db["projects"]:
-            s.run(
-                ["smbcontrol", "smbd", "close-share", p],
-                stdout=s.DEVNULL,
-                stderr=s.DEVNULL,
-                check=False,
-            )
+    refresh_smb_sessions(changed_users)
     defpersist()
 
 

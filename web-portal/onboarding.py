@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Builds simple 1-click Windows & macOS LAN + VPN SMB mount ZIP kits with embedded credentials."""
+"""Builds 1-click Windows & macOS LAN + VPN single virtual drive (STORAGE) ZIP kits."""
 
 import datetime
 import html
 import io
 import zipfile
 from urllib.parse import quote
+
+UNIFIED_SHARE = "STORAGE"
 
 
 def _zip_write(zf, arcname, raw_bytes, executable=False):
@@ -41,8 +43,7 @@ def _render_inetloc_plist(smb_url):
     ).encode("utf-8")
 
 
-def _render_windows_bat(username, password, target_ip, shares):
-    ps_shares = ", ".join(_ps_quote(s) for s in shares)
+def _render_windows_bat(username, password, target_ip):
     lines = [
         "@echo off",
         'set "SELF_BAT=%~f0"',
@@ -56,72 +57,67 @@ def _render_windows_bat(username, password, target_ip, shares):
         f"$ip = {_ps_quote(target_ip)}",
         f"$user = {_ps_quote(username)}",
         f"$pass = {_ps_quote(password)}",
-        f"$shares = @({ps_shares})",
+        f'$unc = "\\\\$ip\\{UNIFIED_SHARE}"',
         "",
         '& cmdkey.exe "/add:$ip" "/user:$ip\\$user" "/pass:$pass" | Out-Null',
-        '& net.exe use "\\\\$ip\\IPC$" $pass "/user:$ip\\$user" 2>$null | Out-Null',
-        "if ($shares.Count -eq 0) {",
-        '    $v = & net.exe view "\\\\$ip" 2>$null',
-        '    foreach ($ln in $v) { if ($ln -match "^(\\S+)\\s+Disk\\b" -and $Matches[1] -notmatch "\\$$") { $shares += $Matches[1] } }',
+        'Get-SmbMapping -ErrorAction SilentlyContinue | Where-Object { $_.RemotePath -like "\\\\$ip\\*" -and $_.RemotePath -ne $unc } | Remove-SmbMapping -Force -ErrorAction SilentlyContinue',
+        '$zDrive = Get-PSDrive -Name Z -PSProvider FileSystem -ErrorAction SilentlyContinue',
+        f'if ($zDrive -and $zDrive.DisplayRoot -and $zDrive.DisplayRoot -ne $unc -and $zDrive.DisplayRoot -like "*\\{UNIFIED_SHARE}") {{',
+        '    & net.exe use Z: /delete /y 2>$null | Out-Null',
         "}",
-        "foreach ($s in $shares) {",
-        '    $unc = "\\\\$ip\\$s"',
-        "    $already = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.DisplayRoot -eq $unc }",
-        "    if (-not $already) {",
-        "        & net.exe use * $unc /persistent:yes 2>$null | Out-Null",
-        "    }",
+        "$existing = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.DisplayRoot -eq $unc } | Select-Object -First 1",
+        "if ($existing) {",
+        '    $drv = $existing.Name + ":"',
+        "} else {",
+        "    $used = (Get-PSDrive -PSProvider FileSystem).Name",
+        "    $letter = @('Z','Y','X','W','V','U','T','S','R','Q','P') | Where-Object { $used -notcontains $_ } | Select-Object -First 1",
+        '    $drv = "${letter}:"',
+        '    & net.exe use $drv $unc $pass "/user:$ip\\$user" /persistent:yes | Out-Null',
         "}",
-        'Start-Process explorer.exe -ArgumentList "\\\\$ip"',
+        "try {",
+        '    (New-Object -ComObject Shell.Application).NameSpace("$drv\\").Self.Name = "Storage ($user)"',
+        "} catch {}",
+        'Start-Process explorer.exe -ArgumentList "$drv\\"',
         "",
     ]
     return "\r\n".join(lines).encode("utf-8")
 
 
-def _render_macos_command(username, password, target_ip, shares):
+def _render_macos_command(username, password, target_ip):
     u_enc = quote(username, safe="")
     p_enc = quote(password, safe="")
     cred = f"{u_enc}:{p_enc}" if password else u_enc
-    sh_shares = " ".join(_sh_single_quote(s) for s in shares)
+    url = f"smb://{cred}@{target_ip}/{UNIFIED_SHARE}"
     lines = [
         "#!/bin/bash",
-        f"SERVER={_sh_single_quote(target_ip)}",
-        f"CRED={_sh_single_quote(cred)}",
-        f"SHARES=({sh_shares})",
-        "",
-        "if [ ${#SHARES[@]} -eq 0 ]; then",
-        '  open "smb://${CRED}@${SERVER}"',
-        "else",
-        '  for s in "${SHARES[@]}"; do',
-        '    open "smb://${CRED}@${SERVER}/${s}"',
-        "    sleep 0.3",
-        "  done",
-        "fi",
+        f"open {_sh_single_quote(url)}",
         "",
     ]
     return "\n".join(lines).encode("utf-8")
 
 
 def _render_readme(username, vpn_ip, lan_ip, shares, peer_conf_name):
-    share_str = ", ".join(shares) if shares else "(Tự động hiển thị theo phân quyền)"
+    share_str = ", ".join(shares) if shares else "(Tự động cập nhật theo phân quyền)"
     vpn_line = (
         f"   1. Mở WireGuard -> Import file '{peer_conf_name}' -> Bấm Activate."
         if peer_conf_name
         else "   1. Bật kết nối VPN WireGuard của bạn."
     )
     lines = [
-        f"=== BỘ KẾT NỐI NHANH STORAGE SERVER ({username}) ===",
-        "(Đã lưu sẵn tài khoản & mật khẩu bên trong các file script)",
+        f"=== Ổ ĐĨA MẠNG STORAGE SERVER ({username}) ===",
+        "(Gắn thành 1 ổ đĩa ảo duy nhất Z:\\ trên Windows hoặc /Volumes/STORAGE trên macOS,",
+        " tự động ẩn/hiện các thư mục dự án ngay lập tức khi Admin phân quyền)",
         "",
-        f"A. KHI Ở TRONG MẠNG LAN VĂN PHÒNG (KHÔNG CẦN VPN — Server: \\\\{lan_ip}):",
-        "   - Windows : Nháy đúp 'Mount-LAN-Windows.bat'",
+        f"A. TRONG MẠNG LAN VĂN PHÒNG (KHÔNG CẦN VPN — \\\\{lan_ip}\\{UNIFIED_SHARE}):",
+        "   - Windows : Nháy đúp 'Mount-LAN-Windows.bat'  --> Gắn ổ đĩa ảo Z:",
         "   - macOS   : Nháy đúp 'Mount-LAN-macOS.inetloc' (hoặc 'Mount-LAN-macOS.command')",
         "",
-        f"B. KHI LÀM VIỆC TỪ XA QUA INTERNET (DÙNG VPN — Server: \\\\{vpn_ip}):",
+        f"B. LÀM VIỆC TỪ XA QUA INTERNET (DÙNG VPN — \\\\{vpn_ip}\\{UNIFIED_SHARE}):",
         vpn_line,
-        "   2. Windows : Nháy đúp 'Mount-VPN-Windows.bat'",
+        "   2. Windows : Nháy đúp 'Mount-VPN-Windows.bat'  --> Gắn ổ đĩa ảo Z:",
         "      macOS   : Nháy đúp 'Mount-VPN-macOS.inetloc' (hoặc 'Mount-VPN-macOS.command')",
         "",
-        f"Thư mục dự án: {share_str}",
+        f"Dự án hiện có quyền: {share_str}",
         "",
     ]
     return "\r\n".join(lines).encode("utf-8")
@@ -153,11 +149,6 @@ def build_client_kit_zip(
     p_enc = quote(password, safe="")
     cred = f"{u_enc}:{p_enc}" if password else u_enc
 
-    def inetloc_url(ip_addr):
-        if len(authorized_shares) == 1:
-            return f"smb://{cred}@{ip_addr}/{authorized_shares[0]}"
-        return f"smb://{cred}@{ip_addr}"
-
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         _zip_write(
@@ -172,41 +163,39 @@ def build_client_kit_zip(
             if qr_svg:
                 _zip_write(zf, f"{root}/{peer_name}-qr.svg", qr_svg.encode("utf-8"))
 
-        # LAN Direct Scripts (No VPN required)
         if lan_ip:
             _zip_write(
                 zf,
                 f"{root}/Mount-LAN-Windows.bat",
-                _render_windows_bat(username, password, lan_ip, authorized_shares),
+                _render_windows_bat(username, password, lan_ip),
             )
             _zip_write(
                 zf,
                 f"{root}/Mount-LAN-macOS.command",
-                _render_macos_command(username, password, lan_ip, authorized_shares),
+                _render_macos_command(username, password, lan_ip),
                 executable=True,
             )
             _zip_write(
                 zf,
                 f"{root}/Mount-LAN-macOS.inetloc",
-                _render_inetloc_plist(inetloc_url(lan_ip)),
+                _render_inetloc_plist(f"smb://{cred}@{lan_ip}/{UNIFIED_SHARE}"),
             )
 
-        # VPN Remote Scripts (10.10.10.1)
         _zip_write(
             zf,
             f"{root}/Mount-VPN-Windows.bat",
-            _render_windows_bat(username, password, server_ip, authorized_shares),
+            _render_windows_bat(username, password, server_ip),
         )
         _zip_write(
             zf,
             f"{root}/Mount-VPN-macOS.command",
-            _render_macos_command(username, password, server_ip, authorized_shares),
+            _render_macos_command(username, password, server_ip),
             executable=True,
         )
         _zip_write(
             zf,
             f"{root}/Mount-VPN-macOS.inetloc",
-            _render_inetloc_plist(inetloc_url(server_ip)),
+            _render_inetloc_plist(f"smb://{cred}@{server_ip}/{UNIFIED_SHARE}"),
         )
 
     return buf.getvalue()

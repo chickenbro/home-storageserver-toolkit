@@ -321,17 +321,18 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
                 self.assertIn(b"\r\n", win_bat)
                 self.assertIn(b"10.10.10.1", win_bat)
                 self.assertIn(b"DesignerStrongPassword1!", win_bat)
-                self.assertIn(b"'PRJ001'", win_bat)
+                self.assertIn(b"\\STORAGE", win_bat)
 
                 lan_bat = zf.read("designer01-storage-kit/Mount-LAN-Windows.bat")
                 self.assertIn(b"DesignerStrongPassword1!", lan_bat)
+                self.assertIn(b"\\STORAGE", lan_bat)
 
                 mac_info = zf.getinfo("designer01-storage-kit/Mount-VPN-macOS.command")
                 self.assertEqual((mac_info.external_attr >> 16) & 0o111, 0o111)
                 mac_cmd = zf.read(mac_info)
                 self.assertNotIn(b"\r\n", mac_cmd)
                 self.assertIn(b"DesignerStrongPassword1%21", mac_cmd)
-                self.assertIn(b"smb://${CRED}@${SERVER}", mac_cmd)
+                self.assertIn(b"/STORAGE", mac_cmd)
 
             # 5. Disable user -> all effective permissions drop to none & kit export blocked
             resp_dis, raw_dis = self._request(

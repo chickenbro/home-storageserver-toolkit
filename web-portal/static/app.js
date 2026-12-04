@@ -1633,13 +1633,13 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
           ${quickCreateVpnHtml}
         </div>
         <div class="preview-box">
-          <div style="font-size:11px;font-weight:650;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase">Authorized Shares Mounted Automatically</div>
-          <div class="pill-list">${shareBadges || '<span style="font-size:12.5px;color:var(--text-muted)">Dynamic SMB share discovery enabled.</span>'}</div>
+          <div style="font-size:11px;font-weight:650;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase">Folders Visible Inside Virtual Drive Z:\ (STORAGE)</div>
+          <div class="pill-list">${shareBadges || '<span style="font-size:12.5px;color:var(--text-muted)">No folders visible yet — grant projects anytime and press F5 in Z:\\ to see them immediately!</span>'}</div>
         </div>
         <div class="preview-box" style="font-size:12.5px;color:var(--text-secondary);line-height:1.65">
           <div style="font-size:11px;font-weight:650;color:#ffffff;margin-bottom:4px;text-transform:uppercase">Included in <span class="mono">${escHtml(username)}-storage-kit.zip</span></div>
-          <div>• <span class="mono">Mount-LAN-Windows.bat</span> &amp; <span class="mono">Mount-LAN-macOS.inetloc / .command</span> — Direct office LAN mount (no VPN needed, password saved)</div>
-          <div>• <span class="mono">Mount-VPN-Windows.bat</span> &amp; <span class="mono">Mount-VPN-macOS.inetloc / .command</span> — Remote VPN mount (<span class="mono">10.10.10.1</span>, password saved)</div>
+          <div>• <span class="mono">Mount-LAN-Windows.bat</span> &amp; <span class="mono">Mount-LAN-macOS.inetloc / .command</span> — Mounts 1 single virtual drive <span class="mono">Z:\</span> (<span class="mono">STORAGE</span>) over LAN without VPN</div>
+          <div>• <span class="mono">Mount-VPN-Windows.bat</span> &amp; <span class="mono">Mount-VPN-macOS.inetloc / .command</span> — Mounts 1 single virtual drive <span class="mono">Z:\</span> (<span class="mono">STORAGE</span>) over VPN (<span class="mono">10.10.10.1</span>)</div>
           <div>• <span class="mono">${escHtml(selectedDefaultPeer || username)}.conf</span> (+ QR <span class="mono">.svg</span>) — WireGuard VPN config</div>
         </div>
       `,

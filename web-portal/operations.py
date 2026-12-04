@@ -37,6 +37,7 @@ ACTION_LABELS = {
     "monitor-setup": "Configure Health Monitoring Timer",
     "cockpit": "Enable Cockpit Service",
     "desktop": "Install XFCE Desktop",
+    "teamviewer": "Install XFCE and TeamViewer Host",
     "ups": "Configure NUT UPS Guard",
     "drive-setup": "Initialize Production Drive Backup",
     "vpn-add": "Add WireGuard Peer",
@@ -403,7 +404,11 @@ def run_job(action, f):
     if action == "cockpit":
         return command(["systemctl", "enable", "--now", "cockpit.socket"])
     if action == "desktop":
-        return command(["apt-get", "install", "-y", "xfce4", "lightdm"])
+        return command(["bash", str(ROOT / "scripts/desktop.sh"), "--desktop-only"])
+    if action == "teamviewer":
+        if one("confirm") != "INSTALL":
+            raise ValueError("Explicit INSTALL confirmation required")
+        return command(["bash", str(ROOT / "scripts/desktop.sh"), "--teamviewer"])
     if action == "ups":
         if one("confirm") != "USB":
             raise ValueError("Type USB to confirm UPS connection")

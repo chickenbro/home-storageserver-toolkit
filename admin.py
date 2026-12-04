@@ -11,6 +11,16 @@ def pick(xs):
  n=int(input('Select (0 cancel): '));
  if not 1<=n<=len(xs): raise ValueError('Cancelled')
  return xs[n-1]
+def pick_many(items):
+ for i, item in enumerate(items, 1):
+  print(i, item)
+ raw = input('Select multiple (e.g. 3,4,6; 0 cancel): ').strip()
+ if raw == '0': raise ValueError('Cancelled')
+ numbers = [int(x.strip()) for x in raw.split(',')]
+ if not numbers or any(n < 1 or n > len(items) for n in numbers):
+  raise ValueError('Invalid selection')
+ return [items[n-1] for n in dict.fromkeys(numbers)]
+
 def mode(u,p):
  r=u['roles']
  if u.get('disabled'): return 'none'
@@ -55,16 +65,17 @@ def project():
  d=str(B/p);call('chown','root:'+rw,d);call('chmod','2770',d);call('setfacl','-m',f'g:{ro}:rx',d);call('setfacl','-d','-m',f'u::rwx,g::rwx,g:{ro}:rx,o::---',d)
  db['projects'].append(p);save();sync()
 def user():
- u=input('Username: ');r=pick(roles)
+ u=input('Username: ');r=pick_many(roles)
  if not re.fullmatch(r'[a-z][a-z0-9_]{0,23}',u):raise ValueError('Invalid username')
  call('useradd','-M','-s','/usr/sbin/nologin',u)
  try:call('smbpasswd','-a',u)
  except Exception:call('userdel',u);raise
- db['users'][u]={'roles':[r],'projects':[]};save();sync()
+ db['users'][u]={'roles':r,'projects':[]};save();sync()
 def edit(k,items):
- u=pick(sorted(db['users']));v=pick(items);a=pick(['Add','Remove']);x=db['users'][u][k]
- if a=='Add' and v not in x:x.append(v)
- if a=='Remove' and v in x:x.remove(v)
+ u=pick(sorted(db['users']));values=pick_many(items);a=pick(['Add','Remove']);x=db['users'][u][k]
+ for v in values:
+  if a=='Add' and v not in x:x.append(v)
+  if a=='Remove' and v in x:x.remove(v)
  save();sync()
 def disable(on):
  u=pick(sorted(db['users']));call('smbpasswd','-d' if on else '-e',u);db['users'][u]['disabled']=on;save();sync();print('Verify active sessions; revoke VPN separately.')

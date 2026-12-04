@@ -108,3 +108,6 @@ sequenceDiagram
  Note over C: CAD processing and rendering stay local
 ```
 Example Windows mapping: `net use Z: \\10.10.10.1\PRJ001 /user:designer01 *` (password prompt). Addresses .2 and .3 are examples only; assign unique peers. Test from a mobile hotspot, including normal internet routing and actual CAD save/locking behavior.
+
+## Mandatory storage-only VPN acceptance
+Client AllowedIPs must be exactly 10.10.10.1/32; no default routes (IPv4 or IPv6), no VPN DNS override. Server firewall permits only TCP445 to 10.10.10.1 from wg0 and drops all other wg0 input and forwarding in both directions, even if client edits routes. No VPN NAT or proxy service. On Windows compare `curl.exe -4 https://api.ipify.org` before and after VPN activation (same public IP on unchanged connection); inspect `Get-NetRoute -InterfaceAlias <WireGuard interface>` and verify SMB via `Test-NetConnection 10.10.10.1 -Port 445`. Verify web access remains direct. On server inspect `sudo nft list table inet storage_guard` and confirm forward drop counters with a controlled test peer attempting external routing. Repeat after reboot. Do not sign off if any test fails.

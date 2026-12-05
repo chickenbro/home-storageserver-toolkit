@@ -60,10 +60,30 @@ class Policy(unittest.TestCase):
             self.assertEqual(admin.mode(u, p), "none")
 
     def test_validators_and_project_resolution(self):
-        for valid in ["PRJ001", "PRJ12345678", "FINANCE", "LIBRARY"]:
+        for valid in [
+            "nam-an",
+            "biet-thu-thao-dien",
+            "PRJ001",
+            "PRJ12345678",
+            "FINANCE",
+            "LIBRARY",
+        ]:
             self.assertTrue(admin.valid_project_id(valid), valid)
-        for invalid in ["PRJ12", "PRJ123456789", "prj001", "HR", "../PRJ001"]:
+        for invalid in [
+            "a",
+            "storage",
+            "finance",
+            "NAM-AN",
+            "-nam-an",
+            "nam--an",
+            "../PRJ001",
+            "a" * 27,
+        ]:
             self.assertFalse(admin.valid_project_id(invalid), invalid)
+        self.assertEqual(admin.slugify_project("Nam An"), "nam-an")
+        self.assertEqual(
+            admin.slugify_project("Biệt Thự Thảo Điền"), "biet-thu-thao-dien"
+        )
         for valid_u in ["a", "designer01", "pm_user_2"]:
             self.assertTrue(admin.valid_username(valid_u), valid_u)
         for invalid_u in ["", "1user", "Admin", "bad-user", "a" * 25]:
@@ -71,6 +91,7 @@ class Policy(unittest.TestCase):
         self.assertEqual(admin.resolve_project_input("2"), "FINANCE")
         self.assertEqual(admin.resolve_project_input("3"), "LIBRARY")
         self.assertEqual(admin.resolve_project_input("prj009"), "PRJ009")
+        self.assertEqual(admin.resolve_project_input("Nam An"), "nam-an")
         with mock.patch("builtins.input", return_value="7"):
             self.assertEqual(admin.resolve_project_input("1"), "PRJ007")
         with self.assertRaises(ValueError):

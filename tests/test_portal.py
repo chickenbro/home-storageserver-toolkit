@@ -177,7 +177,52 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
             mock.patch.object(self.portal, "load_admin_module", return_value=fake_admin),
             mock.patch.object(self.portal, "run", return_value="OK"),
         ):
-            # 1. Create PRJ001 (with description), FINANCE, LIBRARY
+            # 1. Create slug project 'nam-an' (from Name 'Nam An'), PRJ001, FINANCE, LIBRARY
+            resp_slug, raw_slug = self._request(
+                "POST",
+                "/api/action",
+                body=json.dumps(
+                    {
+                        "action": "project",
+                        "project": "",
+                        "name": "Nam An",
+                        "description": "Du an Biet thu Nam An",
+                    }
+                ),
+                headers={
+                    "Authorization": self.auth_header,
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": self.portal.CSRF,
+                },
+            )
+            self.assertEqual(resp_slug.status, 200, raw_slug)
+            slug_proj = next(
+                p
+                for p in json.loads(raw_slug)["state"]["projects"]
+                if p["id"] == "nam-an"
+            )
+            self.assertEqual(slug_proj["name"], "Nam An")
+            self.assertEqual(slug_proj["description"], "Du an Biet thu Nam An")
+
+            # Delete empty slug project 'nam-an' cleanly before standard RBAC checks
+            resp_del_slug, raw_del_slug = self._request(
+                "POST",
+                "/api/action",
+                body=json.dumps(
+                    {
+                        "action": "delete-project",
+                        "project": "nam-an",
+                        "confirm": "nam-an",
+                    }
+                ),
+                headers={
+                    "Authorization": self.auth_header,
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": self.portal.CSRF,
+                },
+            )
+            self.assertEqual(resp_del_slug.status, 200, raw_del_slug)
+
             for share, desc in [
                 ("1", "Villa Sunhouse Q2"),
                 ("FINANCE", "Ke toan & hop dong"),

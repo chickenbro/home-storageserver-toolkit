@@ -309,14 +309,15 @@
       .map((p, idx) => {
         const pct = totalBytes > 0 ? ((p.total_bytes / totalBytes) * 100).toFixed(1) : "0.0";
         const color = CHART_COLORS[idx % CHART_COLORS.length];
-        const desc =
+        const titleLabel =
+          p.name ||
           p.description ||
           (p.id === "FINANCE" ? "Finance" : p.id === "LIBRARY" ? "Library" : "Project");
         return `
-          <div class="proj-break-row" data-browse-share="${escHtml(p.id)}" title="Click to browse files in ${escHtml(p.id)}">
+          <div class="proj-break-row" data-browse-share="${escHtml(p.id)}" title="${escHtml(p.description || titleLabel)}">
             <div class="legend-left">
               <span class="swatch" style="background:${color}"></span>
-              <span style="font-weight:550;color:#f1f5f9">${escHtml(p.id)} - ${escHtml(desc)}</span>
+              <span style="font-weight:550;color:#f1f5f9">${escHtml(p.id)} - ${escHtml(titleLabel)}</span>
             </div>
             <div style="color:var(--text-secondary)">${fmtBytes(p.total_bytes)} (${pct}%)</div>
           </div>
@@ -613,7 +614,11 @@
             .map((r) => `<span class="${roleBadgeClass(r)}">${escHtml(r)}</span>`)
             .join("");
           const projBadges = u.projects
-            .map((p) => `<span class="badge badge-proj">${escHtml(p)}</span>`)
+            .map((pid) => {
+              const pm = S.projects.find((x) => x.id === pid);
+              const label = pm && pm.name ? `${pid} · ${pm.name}` : pid;
+              return `<span class="badge badge-proj" title="${escHtml((pm && pm.description) || "")}">${escHtml(label)}</span>`;
+            })
             .join("");
           const implicit = [];
           if (u.roles.includes("Director")) implicit.push('<span class="badge badge-rw">ALL SHARES</span>');
@@ -672,7 +677,12 @@
     }
     const head =
       "<tr><th>User</th><th>Status</th>" +
-      projs.map((p) => `<th class="mono">${escHtml(p)}</th>`).join("") +
+      S.projects
+        .map(
+          (p) =>
+            `<th title="${escHtml(p.description || p.name || "")}"><div class="mono">${escHtml(p.id)}</div>${p.name ? `<div style="font-size:10.5px;font-weight:500;color:var(--text-muted);text-transform:none;letter-spacing:0">${escHtml(p.name)}</div>` : ""}</th>`
+        )
+        .join("") +
       "<th></th></tr>";
     const rows = S.users
       .map(
@@ -700,7 +710,7 @@
     const q = shareSearch.trim().toLowerCase();
     const visibleProjects = S.projects.filter((p) => {
       if (!q) return true;
-      return [p.id, p.description || "", p.kind || ""].join(" ").toLowerCase().includes(q);
+      return [p.id, p.name || "", p.description || "", p.kind || ""].join(" ").toLowerCase().includes(q);
     });
 
     if (!visibleProjects.length) {
@@ -719,9 +729,12 @@
             <div class="share-card">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
                 <div style="min-width:0">
-                  <div class="mono" style="font-size:17px;font-weight:700;color:#ffffff">${escHtml(p.id)}</div>
-                  <div style="font-size:13px;font-weight:550;color:#cbd5e1;margin-top:2px">${escHtml(p.description || p.kind)}</div>
-                  ${p.description ? `<div style="font-size:11.5px;color:var(--text-muted)">${escHtml(p.kind)}</div>` : ""}
+                  <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+                    <span class="mono" style="font-size:17px;font-weight:700;color:#ffffff">${escHtml(p.id)}</span>
+                    ${p.name ? `<span style="font-size:14.5px;font-weight:650;color:#38bdf8">${escHtml(p.name)}</span>` : ""}
+                  </div>
+                  <div style="font-size:12.5px;color:#cbd5e1;margin-top:3px">${escHtml(p.description || p.kind)}</div>
+                  ${p.description ? `<div style="font-size:11px;color:var(--text-muted);margin-top:2px">${escHtml(p.kind)}</div>` : ""}
                 </div>
                 <span class="badge badge-info">${p.item_count} items • ${fmtBytes(p.total_bytes)}</span>
               </div>
@@ -1394,11 +1407,11 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
           const checked = selectedSet.has(it);
           const pMeta = name === "projects" ? S.projects.find((x) => x.id === it) : null;
           return `
-            <label class="check-tile ${checked ? "checked" : ""}">
+            <label class="check-tile ${checked ? "checked" : ""}" title="${escHtml((pMeta && pMeta.description) || "")}">
               <input type="checkbox" name="${escHtml(name)}" value="${escHtml(it)}" ${checked ? "checked" : ""}>
               <div style="min-width:0">
                 <div>${escHtml(it)}</div>
-                ${pMeta && pMeta.description ? `<div style="font-size:11px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(pMeta.description)}</div>` : ""}
+                ${pMeta && (pMeta.name || pMeta.description) ? `<div style="font-size:11px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(pMeta.name || pMeta.description)}</div>` : ""}
               </div>
             </label>
           `;
@@ -1772,6 +1785,19 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     );
   }
 
+  function slugifyProject(str) {
+    return String(str || "")
+      .replace(/[đĐ]/g, "d")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .replace(/-{2,}/g, "-")
+      .slice(0, 26)
+      .replace(/-+$/g, "");
+  }
+
   function showCreateProjectModal() {
     const existing = new Set(S.projects.map((p) => p.id));
     openModal(
@@ -1780,20 +1806,24 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         <div class="field">
           <label for="cp-type">Share Type</label>
           <select id="cp-type">
-            <option value="standard">Standard Project (PRJ001, PRJ002…)</option>
+            <option value="standard">Standard Project (Slug ID, e.g. nam-an)</option>
             <option value="FINANCE" ${existing.has("FINANCE") ? "disabled" : ""}>FINANCE — Accounting &amp; Director Share ${existing.has("FINANCE") ? "(Already exists)" : ""}</option>
             <option value="LIBRARY" ${existing.has("LIBRARY") ? "disabled" : ""}>LIBRARY — Shared Read-Only Reference ${existing.has("LIBRARY") ? "(Already exists)" : ""}</option>
           </select>
         </div>
+        <div class="field">
+          <label for="cp-name">Project Name</label>
+          <input id="cp-name" maxlength="80" placeholder="e.g. Nam An, Biệt thự Thảo Điền" required>
+        </div>
         <div class="field" id="cp-id-wrap">
-          <label for="cp-id">Project Code</label>
-          <input id="cp-id" class="mono" value="${escHtml(S.next_prj)}" placeholder="e.g. PRJ001 or project number (5 -> PRJ005)" required>
-          <span class="field-hint">Format: <span class="mono">PRJ001..PRJ99999999</span> (or enter a number like <span class="mono">1</span>).</span>
+          <label for="cp-id">Project ID (Slug)</label>
+          <input id="cp-id" class="mono" placeholder="Auto-generated from name (e.g. nam-an)" required>
+          <span class="field-hint">Folder name inside <span class="mono">Z:\</span> (<span class="mono">2–26</span> chars: <span class="mono">a-z</span>, <span class="mono">0-9</span>, <span class="mono">-</span>).</span>
         </div>
         <div class="field">
-          <label for="cp-desc">Project Name / Description</label>
-          <input id="cp-desc" maxlength="120" placeholder="e.g. Biệt thự Thảo Điền — Thiết kế 3D &amp; Kết cấu">
-          <span class="field-hint">Displayed on the Dashboard, Share Cards, and Windows SMB share comment.</span>
+          <label for="cp-desc">Description</label>
+          <input id="cp-desc" maxlength="160" placeholder="e.g. Chủ đầu tư Anh Nam — Thiết kế kiến trúc &amp; Kết cấu">
+          <span class="field-hint">Displayed on Share Cards, Dashboard, User Matrix, and SMB comments.</span>
         </div>
       `,
       `
@@ -1804,26 +1834,48 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         const typeSel = $("#cp-type", body);
         const idWrap = $("#cp-id-wrap", body);
         const idInput = $("#cp-id", body);
+        const nameInput = $("#cp-name", body);
         const descInput = $("#cp-desc", body);
+        let customSlugEdited = false;
+
+        idInput.addEventListener("input", () => {
+          customSlugEdited = idInput.value.trim().length > 0;
+        });
+
+        nameInput.addEventListener("input", () => {
+          if (typeSel.value === "standard" && !customSlugEdited) {
+            idInput.value = slugifyProject(nameInput.value);
+          }
+        });
+
         typeSel.addEventListener("change", () => {
           if (typeSel.value === "standard") {
             idWrap.style.display = "flex";
-            idInput.value = S.next_prj;
+            if (!customSlugEdited) {
+              idInput.value = slugifyProject(nameInput.value);
+            }
           } else {
             idWrap.style.display = "none";
             idInput.value = typeSel.value;
+            if (!nameInput.value) {
+              nameInput.value = typeSel.value === "FINANCE" ? "Kế toán & Tài chính" : "Thư viện Dùng chung";
+            }
             if (!descInput.value) {
               descInput.value =
                 typeSel.value === "FINANCE"
-                  ? "Phòng Kế toán & Tài chính"
-                  : "Thư viện Tài liệu & Model dùng chung";
+                  ? "Hồ sơ tài chính, hợp đồng & chứng từ nội bộ"
+                  : "Tài liệu tham khảo, vật liệu & model 3D dùng chung";
             }
           }
         });
         $("#cp-save", footer).addEventListener("click", async (e) => {
-          const project = typeSel.value === "standard" ? idInput.value.trim() : typeSel.value;
+          const name = nameInput.value.trim();
+          const project =
+            typeSel.value === "standard"
+              ? idInput.value.trim() || slugifyProject(name)
+              : typeSel.value;
           const description = descInput.value.trim();
-          await apiAction({ action: "project", project, description }, e.currentTarget);
+          await apiAction({ action: "project", project, name, description }, e.currentTarget);
           closeModal();
         });
       }
@@ -1837,19 +1889,29 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       "Edit Project — " + p.id,
       `
         <div class="field">
-          <label for="ep-desc">Project Name / Description</label>
-          <input id="ep-desc" maxlength="120" value="${escHtml(p.description || "")}" placeholder="Enter project name or description">
+          <label for="ep-name">Project Name</label>
+          <input id="ep-name" maxlength="80" value="${escHtml(p.name || "")}" placeholder="e.g. Biệt thự Thảo Điền">
+        </div>
+        <div class="field">
+          <label for="ep-desc">Description</label>
+          <input id="ep-desc" maxlength="160" value="${escHtml(p.description || "")}" placeholder="e.g. Chủ đầu tư Anh Nam — Thiết kế kiến trúc &amp; Kết cấu">
         </div>
       `,
       `
         <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
-        <button type="button" class="btn" id="ep-save">Save Description</button>
+        <button type="button" class="btn" id="ep-save">Save Changes</button>
       `,
       (body, footer) => {
+        const nameInput = $("#ep-name", body);
         const descInput = $("#ep-desc", body);
         $("#ep-save", footer).addEventListener("click", async (e) => {
           await apiAction(
-            { action: "update-project", project: p.id, description: descInput.value.trim() },
+            {
+              action: "update-project",
+              project: p.id,
+              name: nameInput.value.trim(),
+              description: descInput.value.trim(),
+            },
             e.currentTarget
           );
           closeModal();

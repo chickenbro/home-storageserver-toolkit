@@ -453,8 +453,11 @@ def run_job(action, f):
         )
     if action == "archive":
         p = one("project")
-        if not re.fullmatch(r"PRJ[0-9]{3,8}", p) or one("confirm") != "COPY":
-            raise ValueError("Valid PRJ ID and COPY confirmation required")
+        if (
+            not re.fullmatch(r"PRJ[0-9]{3,8}|[a-z0-9]+(?:-[a-z0-9]+)*", p)
+            or one("confirm") != "COPY"
+        ):
+            raise ValueError("Valid project ID and COPY confirmation required")
         return command(["bash", str(ROOT / "scripts/archive.sh")], data=f"{p}\nCOPY\n")
     if action == "verify":
         return command(["bash", str(ROOT / "scripts/verify.sh")])

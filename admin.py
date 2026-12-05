@@ -11,6 +11,7 @@ import signal
 import subprocess as s
 import sys
 import tempfile
+import unicodedata
 
 B = P.Path("/storage/projects")
 D = P.Path("/var/lib/toolkit")
@@ -143,13 +144,25 @@ def render_smb_conf(projects):
     )
     for p in projects:
         rw, ro = gs(p)
+        pmeta = (db.get("project_meta") or {}).get(p) or {}
+        pname = (
+            str(pmeta.get("name", ""))
+            .replace("\r", " ")
+            .replace("\n", " ")
+            .strip()[:80]
+        )
         desc = (
-            str((db.get("project_meta") or {}).get(p, {}).get("description", ""))
+            str(pmeta.get("description", ""))
             .replace("\r", " ")
             .replace("\n", " ")
             .strip()[:120]
         )
-        comment_line = f" comment = {desc}\n" if desc else ""
+        combined_comment = (
+            f"{pname} — {desc}"
+            if (pname and desc)
+            else (pname or desc)
+        )[:160]
+        comment_line = f" comment = {combined_comment}\n" if combined_comment else ""
         text += (
             f"\n[{p}]\n"
             f"{comment_line}"
@@ -303,30 +316,59 @@ def sync():
     defpersist()
 
 
+RESERVED_SLUGS = {
+    "storage",
+    "global",
+    "homes",
+    "printers",
+    "finance",
+    "library",
+    "ipc",
+    "print",
+}
+
+
+def slugify_project(text):
+    s_norm = unicodedata.normalize(
+        "NFD", str(text or "").replace("đ", "d").replace("Đ", "d")
+    )
+    ascii_only = "".join(ch for ch in s_norm if unicodedata.category(ch) != "Mn")
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_only.lower()).strip("-")
+    slug = re.sub(r"-{2,}", "-", slug)[:26].rstrip("-")
+    return slug
+
+
 def resolve_project_input(raw):
-    val = raw.strip().upper()
+    trimmed = raw.strip()
+    val = trimmed.upper()
     if val == "0":
         raise ValueError("Cancelled")
-    if val == "2":
+    if val == "2" or val == "FINANCE":
         return "FINANCE"
-    if val == "3":
+    if val == "3" or val == "LIBRARY":
         return "LIBRARY"
     if val == "1":
-        sub = (
-            input("Enter project number (e.g. 1 -> PRJ001) or ID (PRJ001; 0 cancel): ")
-            .strip()
-            .upper()
-        )
+        sub = input(
+            "Enter project name/slug (e.g. Nam An -> nam-an) or number (0 cancel): "
+        ).strip()
         if sub == "0":
             raise ValueError("Cancelled")
         if sub.isdigit() and 1 <= int(sub) <= 99999999:
             return f"PRJ{int(sub):03d}"
-        return sub
-    return val
+        if re.fullmatch(r"(?i)PRJ[0-9]{3,8}", sub):
+            return sub.upper()
+        return slugify_project(sub)
+    if re.fullmatch(r"(?i)PRJ[0-9]{3,8}", trimmed):
+        return val
+    return slugify_project(trimmed)
 
 
 def valid_project_id(p):
-    return bool(re.fullmatch(r"PRJ[0-9]{3,8}|FINANCE|LIBRARY", p))
+    if p in ("FINANCE", "LIBRARY") or re.fullmatch(r"PRJ[0-9]{3,8}", p):
+        return True
+    if p in RESERVED_SLUGS or not (2 <= len(p) <= 26):
+        return False
+    return bool(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", p))
 
 
 def valid_username(u):

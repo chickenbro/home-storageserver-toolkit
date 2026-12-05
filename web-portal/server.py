@@ -233,6 +233,7 @@ def next_suggested_prj(projects):
 def share_summary(project_id, users_map, project_meta=None):
     share_path = PROJECTS_DIR / project_id
     meta = (project_meta or {}).get(project_id) or {}
+    name = str(meta.get("name") or "").strip()
     description = str(meta.get("description") or "").strip()
     item_count = 0
     total_bytes = 0
@@ -269,6 +270,7 @@ def share_summary(project_id, users_map, project_meta=None):
     )
     return {
         "id": project_id,
+        "name": name,
         "kind": kind,
         "description": description,
         "path": str(share_path),
@@ -281,7 +283,9 @@ def share_summary(project_id, users_map, project_meta=None):
 
 
 def inspect_share_details(project_id, subpath=""):
-    if not re.fullmatch(r"PRJ[0-9]{3,8}|FINANCE|LIBRARY", project_id):
+    if not re.fullmatch(
+        r"PRJ[0-9]{3,8}|FINANCE|LIBRARY|[a-z0-9]+(?:-[a-z0-9]+)*", project_id or ""
+    ):
         raise ValueError("Invalid share identifier")
     db = state()
     if project_id not in db["projects"]:
@@ -861,13 +865,19 @@ def build_state_payload():
     }
 
 
-def normalize_project_code(raw):
-    val = (raw or "").strip().upper()
-    if not val:
-        raise ValueError("Enter a project ID (e.g. PRJ001, FINANCE, or LIBRARY)")
-    if val.isdigit() and 1 <= int(val) <= 99999999:
-        return f"PRJ{int(val):03d}"
-    return val
+def normalize_project_code(raw, fallback_name=""):
+    admin = load_admin_module()
+    candidate = (raw or "").strip() or (fallback_name or "").strip()
+    if not candidate:
+        raise ValueError("Enter a Project Name or Slug ID (e.g. nam-an)")
+    up = candidate.upper()
+    if up in ("FINANCE", "LIBRARY"):
+        return up
+    if candidate.isdigit() and 1 <= int(candidate) <= 99999999:
+        return f"PRJ{int(candidate):03d}"
+    if re.fullmatch(r"(?i)PRJ[0-9]{3,8}", candidate):
+        return up
+    return admin.slugify_project(candidate)
 
 
 def validate_password_strength(pw):
@@ -1064,11 +1074,12 @@ def execute_locked(f, admin):
         return {"message": f"SMB password updated for '{user}'."}
 
     if action == "project":
-        p = normalize_project_code(one("project"))
-        desc = re.sub(r"[\x00-\x1f\x7f]+", " ", one("description")).strip()[:120]
+        pname = re.sub(r"[\x00-\x1f\x7f]+", " ", one("name")).strip()[:80]
+        p = normalize_project_code(one("project"), pname)
+        desc = re.sub(r"[\x00-\x1f\x7f]+", " ", one("description")).strip()[:160]
         if not admin.valid_project_id(p):
             raise ValueError(
-                "Invalid project ID (use PRJ001..PRJ99999999, FINANCE, or LIBRARY)"
+                "Invalid project slug (use 2–26 lowercase letters/digits/hyphens, e.g. nam-an, FINANCE, or LIBRARY)"
             )
         if p in projects or (admin.B / p).exists():
             raise ValueError(f"Project share '{p}' already exists")
@@ -1090,35 +1101,48 @@ def execute_locked(f, admin):
         admin.apply_project_acl(p)
         admin.db["projects"].append(p)
         admin.db.setdefault("project_meta", {})
-        if desc:
-            admin.db["project_meta"][p] = {"description": desc}
+        if pname or desc:
+            meta_entry = {}
+            if pname:
+                meta_entry["name"] = pname
+            if desc:
+                meta_entry["description"] = desc
+            admin.db["project_meta"][p] = meta_entry
         admin.save()
         admin.sync()
+        label_extra = pname or desc
         append_audit(
-            f"Created project share '{p}'" + (f" ({desc})" if desc else "")
+            f"Created project share '{p}'"
+            + (f" ({label_extra})" if label_extra else "")
         )
         return {"message": f"Share '{p}' created with POSIX ACLs and SMB3 config."}
 
     if action == "update-project":
-        p = one("project").strip().upper()
+        p = one("project").strip()
         if not admin.valid_project_id(p) or p not in projects:
             raise ValueError(f"Unknown project share '{p}'")
-        desc = re.sub(r"[\x00-\x1f\x7f]+", " ", one("description")).strip()[:120]
+        pname = re.sub(r"[\x00-\x1f\x7f]+", " ", one("name")).strip()[:80]
+        desc = re.sub(r"[\x00-\x1f\x7f]+", " ", one("description")).strip()[:160]
         admin.db.setdefault("project_meta", {})
-        if desc:
-            admin.db["project_meta"][p] = {"description": desc}
+        if pname or desc:
+            meta_entry = {}
+            if pname:
+                meta_entry["name"] = pname
+            if desc:
+                meta_entry["description"] = desc
+            admin.db["project_meta"][p] = meta_entry
         else:
             admin.db["project_meta"].pop(p, None)
         admin.save()
         admin.sync()
-        append_audit(f"Updated description for project '{p}'")
-        return {"message": f"Updated description for '{p}'."}
+        append_audit(f"Updated project metadata for '{p}'")
+        return {"message": f"Updated project info for '{p}'."}
 
     if action == "delete-project":
-        p = one("project").strip().upper()
+        p = one("project").strip()
         if not admin.valid_project_id(p) or p not in projects:
             raise ValueError(f"Unknown project share '{p}'")
-        if one("confirm").strip().upper() != p:
+        if one("confirm").strip() != p:
             raise ValueError(f"Confirmation must match '{p}'")
         share_dir = admin.B / p
         if share_dir.exists():

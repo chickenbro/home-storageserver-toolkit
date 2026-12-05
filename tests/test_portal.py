@@ -1,4 +1,5 @@
 import base64
+import datetime
 import http.client
 import importlib.util
 import io
@@ -62,7 +63,7 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
-        raw_auth = b"admin:UnitTestPortalPassword2026!"
+        raw_auth = f"admin:{self.portal.daily_password()}".encode("utf-8")
         self.auth_header = "Basic " + base64.b64encode(raw_auth).decode()
 
     def tearDown(self):
@@ -95,17 +96,45 @@ class PortalHTTPAndSecurityTest(unittest.TestCase):
         self.assertEqual(resp.status, 403)
         self.assertIn("Invalid host", data)
 
-    def test_requires_valid_basic_auth_and_serves_separated_static_ui(self):
-        resp, _ = self._request("GET", "/")
-        self.assertEqual(resp.status, 401)
-        self.assertIn("Basic", resp.getheader("WWW-Authenticate", ""))
+    def test_requires_valid_daily_login_and_serves_separated_static_ui(self):
+        # Verify DDMMYYYY!@# dynamic daily password formula across days
+        d1 = datetime.datetime(2026, 12, 5, 9, 30, tzinfo=self.portal.VN_TZ)
+        d2 = datetime.datetime(2026, 12, 6, 9, 30, tzinfo=self.portal.VN_TZ)
+        self.assertEqual(self.portal.daily_password(d1), "05122026!@#")
+        self.assertEqual(self.portal.daily_password(d2), "06122026!@#")
 
-        bad_auth = "Basic " + base64.b64encode(b"admin:WrongPassword123456!").decode()
-        resp_bad, _ = self._request("GET", "/", headers={"Authorization": bad_auth})
-        self.assertEqual(resp_bad.status, 401)
+        # Unauthenticated GET / renders HTML Login Page (401, no native Basic Auth popup)
+        resp, login_html = self._request("GET", "/")
+        self.assertEqual(resp.status, 401)
+        self.assertIsNone(resp.getheader("WWW-Authenticate"))
+        self.assertIn('action="/login"', login_html)
+
+        # Wrong password on POST /login returns 401
+        resp_bad_login, _ = self._request(
+            "POST",
+            "/login",
+            body=urlencode({"username": "admin", "password": "wrong"}),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        self.assertEqual(resp_bad_login.status, 401)
+
+        # Valid dynamic daily password on POST /login sets HttpOnly session cookie & redirects
+        resp_login, _ = self._request(
+            "POST",
+            "/login",
+            body=urlencode(
+                {"username": "admin", "password": self.portal.daily_password()}
+            ),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        self.assertEqual(resp_login.status, 303)
+        set_cookie = resp_login.getheader("Set-Cookie", "")
+        self.assertIn("storage_portal_session=", set_cookie)
+        self.assertIn("HttpOnly", set_cookie)
+        cookie_pair = set_cookie.split(";", 1)[0]
 
         resp_ok, html_body = self._request(
-            "GET", "/", headers={"Authorization": self.auth_header}
+            "GET", "/", headers={"Cookie": cookie_pair}
         )
         self.assertEqual(resp_ok.status, 200)
         csp = resp_ok.getheader("Content-Security-Policy", "")

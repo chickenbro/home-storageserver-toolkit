@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import time
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -122,6 +123,32 @@ ROLE_POLICY_REFERENCE = [
 ]
 
 _PREV_CPU = None
+VN_TZ = datetime.timezone(datetime.timedelta(hours=7))
+SESSION_COOKIE_NAME = "storage_portal_session"
+SESSION_SECRET = secrets.token_bytes(32)
+
+
+def today_ddmmyyyy(now=None):
+    dt = now.astimezone(VN_TZ) if now else datetime.datetime.now(VN_TZ)
+    return dt.strftime("%d%m%Y")
+
+
+def daily_password(now=None):
+    return f"{today_ddmmyyyy(now)}!@#"
+
+
+def make_session_token(now=None):
+    day = today_ddmmyyyy(now)
+    sig = hmac.new(
+        SESSION_SECRET, f"admin:{day}".encode("utf-8"), "sha256"
+    ).hexdigest()
+    return f"{day}.{sig}"
+
+
+def verify_admin_credentials(username, password, now=None):
+    if not hmac.compare_digest(str(username or "").strip(), "admin"):
+        return False
+    return hmac.compare_digest(str(password or ""), daily_password(now))
 
 
 def get_password():
@@ -129,8 +156,6 @@ def get_password():
 
 
 def validate_startup():
-    if len(get_password()) < 16:
-        raise SystemExit("Set PORTAL_PASSWORD (at least 16 characters)")
     if os.geteuid() != 0:
         raise SystemExit("Root required")
 
@@ -1475,18 +1500,80 @@ def parse_json_or_form(content_type, raw_bytes):
     return parse_qs(text, keep_blank_values=False)
 
 
+def login_page(error_msg=""):
+    host = esc(socket.gethostname())
+    err_html = (
+        f'<div class="banner error" style="margin-bottom:16px">{esc(error_msg)}</div>'
+        if error_msg
+        else ""
+    )
+    return f"""<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign In — Storage Server Manager</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(circle at 50% 0%,#172554 0%,#0b1120 58%)">
+  <div class="card" style="width:100%;max-width:410px;padding:30px 28px;box-shadow:0 24px 54px rgba(0,0,0,0.48)">
+    <div style="display:flex;flex-direction:column;align-items:center;text-align:center;margin-bottom:24px">
+      <div class="brand-logo" style="width:48px;height:48px;border-radius:13px;margin-bottom:12px">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+          <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"></path>
+          <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"></path>
+        </svg>
+      </div>
+      <h1 style="margin:0;font-size:20px;font-weight:700;color:#ffffff">Storage Server Manager</h1>
+      <div style="margin-top:5px;font-size:12.5px;color:var(--text-secondary)">
+        Host: <span class="mono" style="color:#cbd5e1">{host}</span> • Administrator Sign In
+      </div>
+    </div>
+    {err_html}
+    <form method="post" action="/login" style="display:flex;flex-direction:column;gap:14px">
+      <div class="field">
+        <label for="lg-user">Username</label>
+        <input id="lg-user" name="username" value="admin" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="lg-pass">Password</label>
+        <input id="lg-pass" name="password" type="password" placeholder="•••••••••••" autocomplete="current-password" autofocus required>
+      </div>
+      <button type="submit" class="btn" style="width:100%;justify-content:center;padding:10px 16px;margin-top:4px;font-size:14px">
+        Sign In
+      </button>
+    </form>
+  </div>
+</body>
+</html>"""
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def authorized(self):
-        pw = get_password()
-        if len(pw) < 16:
-            return False
-        expected = "Basic " + base64.b64encode(("admin:" + pw).encode()).decode()
-        return hmac.compare_digest(self.headers.get("Authorization", ""), expected)
+        raw_cookie = self.headers.get("Cookie", "")
+        if raw_cookie:
+            try:
+                jar = SimpleCookie()
+                jar.load(raw_cookie)
+                morsel = jar.get(SESSION_COOKIE_NAME)
+                if morsel and hmac.compare_digest(morsel.value, make_session_token()):
+                    return True
+            except Exception:
+                pass
+        auth_hdr = self.headers.get("Authorization", "")
+        if auth_hdr.startswith("Basic "):
+            expected = (
+                "Basic "
+                + base64.b64encode(("admin:" + daily_password()).encode("utf-8")).decode("ascii")
+            )
+            return hmac.compare_digest(auth_hdr, expected)
+        return False
 
-    def _security_headers(self, content_type, status):
+    def _security_headers(self, content_type, status, extra_headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
@@ -1497,16 +1584,28 @@ class Handler(BaseHTTPRequestHandler):
             "frame-ancestors 'none'; base-uri 'none'",
         )
         self.send_header("X-Content-Type-Options", "nosniff")
-        if status == 401:
-            self.send_header("WWW-Authenticate", 'Basic realm="Storage Portal"')
+        if extra_headers:
+            for hk, hv in extra_headers:
+                self.send_header(hk, hv)
         self.end_headers()
 
-    def respond_bytes(self, content_type, raw_bytes, status=200):
-        self._security_headers(content_type, status)
+    def respond_bytes(self, content_type, raw_bytes, status=200, extra_headers=None):
+        self._security_headers(content_type, status, extra_headers=extra_headers)
         self.wfile.write(raw_bytes)
 
-    def respond_html(self, body, status=200):
-        self.respond_bytes("text/html; charset=utf-8", body.encode("utf-8"), status)
+    def respond_html(self, body, status=200, extra_headers=None):
+        self.respond_bytes(
+            "text/html; charset=utf-8",
+            body.encode("utf-8"),
+            status,
+            extra_headers=extra_headers,
+        )
+
+    def respond_redirect(self, location, extra_headers=None):
+        hdrs = [("Location", location)]
+        if extra_headers:
+            hdrs.extend(extra_headers)
+        self._security_headers("text/html; charset=utf-8", 303, extra_headers=hdrs)
 
     def respond_json(self, payload, status=200):
         self.respond_bytes(
@@ -1543,7 +1642,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return False
 
-    def allowed(self, want_json=False):
+    def allowed_network_and_host(self, want_json=False):
         if not self.allowed_client_ip():
             if want_json:
                 self.respond_json({"ok": False, "error": "Forbidden network"}, 403)
@@ -1556,19 +1655,49 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.respond_html("Invalid host", 403)
             return False
+        return True
+
+    def allowed(self, want_json=False):
+        if not self.allowed_network_and_host(want_json=want_json):
+            return False
         if not self.authorized():
             if want_json:
                 self.respond_json(
                     {"ok": False, "error": "Authentication required"}, 401
                 )
             else:
-                self.respond_html("Authentication required", 401)
+                self.respond_html(login_page(), 401)
             return False
         return True
 
     def do_GET(self):
         parsed = urlparse(self.path)
         want_json = parsed.path.startswith("/api/")
+        if parsed.path == "/static/styles.css":
+            if not self.allowed_network_and_host(want_json=False):
+                return
+            css_file = STATIC_DIR / "styles.css"
+            if css_file.is_file():
+                self.respond_bytes("text/css; charset=utf-8", css_file.read_bytes(), 200)
+            else:
+                self.respond_html("Not found", 404)
+            return
+        if parsed.path == "/login":
+            if not self.allowed_network_and_host(want_json=False):
+                return
+            if self.authorized():
+                self.respond_redirect("/")
+            else:
+                self.respond_html(login_page(), 200)
+            return
+        if parsed.path == "/logout":
+            if not self.allowed_network_and_host(want_json=False):
+                return
+            clear_cookie = (
+                f"{SESSION_COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax"
+            )
+            self.respond_redirect("/login", extra_headers=[("Set-Cookie", clear_cookie)])
+            return
         if not self.allowed(want_json=want_json):
             return
         if parsed.path == "/":
@@ -1661,6 +1790,40 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/login":
+            if not self.allowed_network_and_host(want_json=False):
+                return
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                if not 0 < n <= 4096:
+                    raise ValueError("Invalid login request")
+                fields = parse_qs(
+                    self.rfile.read(n).decode("utf-8"), keep_blank_values=True
+                )
+                uname = fields.get("username", [""])[0].strip()
+                pw = fields.get("password", [""])[0]
+                if verify_admin_credentials(uname, pw):
+                    token = make_session_token()
+                    cookie = f"{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax"
+                    append_audit("Administrator signed in via web login")
+                    self.respond_redirect("/", extra_headers=[("Set-Cookie", cookie)])
+                else:
+                    append_audit(f"Failed web login attempt for '{uname or 'unknown'}'")
+                    self.respond_html(
+                        login_page("Sai tài khoản hoặc mật khẩu hôm nay. Vui lòng thử lại!"),
+                        401,
+                    )
+            except Exception:
+                self.respond_html(login_page("Yêu cầu đăng nhập không hợp lệ."), 400)
+            return
+        if parsed.path == "/logout":
+            if not self.allowed_network_and_host(want_json=False):
+                return
+            clear_cookie = (
+                f"{SESSION_COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax"
+            )
+            self.respond_redirect("/login", extra_headers=[("Set-Cookie", clear_cookie)])
+            return
         is_api = parsed.path == "/api/action"
         if not self.allowed(want_json=is_api):
             return

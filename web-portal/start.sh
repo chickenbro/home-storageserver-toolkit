@@ -5,14 +5,7 @@ cd "$(dirname "$0")"
     echo 'Use sudo'
     exit 1
 }
-if [[ -z ${PORTAL_PASSWORD:-} ]]; then
-    read -rsp 'Portal admin password (16+ characters): ' PORTAL_PASSWORD
-    echo
-fi
-((${#PORTAL_PASSWORD} >= 16)) || {
-    echo 'PORTAL_PASSWORD must be at least 16 characters'
-    exit 1
-}
+PORTAL_PASSWORD="${PORTAL_PASSWORD:-}"
 lan_mode=0
 service_mode=0
 for arg in "$@"; do

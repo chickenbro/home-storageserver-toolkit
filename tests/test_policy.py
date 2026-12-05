@@ -126,6 +126,28 @@ class Policy(unittest.TestCase):
         self.assertIn("directory mask = 2770", conf)
         self.assertIn("force directory mode = 2770", conf)
 
+    def test_old_shared_preservation_and_persistent_setup(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        setup_sh = (root / "old-shared" / "server" / "setup.sh").read_text()
+        self.assertNotIn("guest only = yes", setup_sh)
+        self.assertIn("guest ok = yes", setup_sh)
+        self.assertIn("nofail,x-systemd.device-timeout=5s", setup_sh)
+        self.assertIn("smbcontrol all reload-config", setup_sh)
+
+        sample_block = (
+            "# BEGIN OLD-SHARED\n"
+            "[old-disk]\n"
+            "    path = /media/naman/DATA\n"
+            "    guest ok = yes\n"
+            "    force user = naman\n"
+            "# END OLD-SHARED"
+        )
+        with mock.patch.object(admin, "_extract_old_shared_block", return_value=sample_block):
+            conf = admin.render_smb_conf(["nam-an"])
+            self.assertIn("map to guest = Bad User", conf)
+            self.assertIn("[old-disk]", conf)
+            self.assertNotIn("guest only = yes", conf)
+
 
 if __name__ == "__main__":
     unittest.main()

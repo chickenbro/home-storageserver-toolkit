@@ -2,7 +2,7 @@
 
 > **Hai menu server:** `sudo bash setup.sh` (1–14) để cài đặt; `sudo bash operation.sh` (1–8) để vận hành. VPN: setup 6 hoặc operation 2. install.sh là wrapper cũ.
 
-Bộ cài đặt tương tác cho Ubuntu Server 24.04 LTS chuyên dụng, phục vụ 5–8 người dùng CAD/3D. Baseline toolkit v5; tài liệu được chuẩn hóa. Chưa nghiệm thu trên phần cứng thật.
+Bộ cài đặt & quản trị cho Ubuntu Server 24.04 LTS chuyên dụng, phục vụ đội ngũ thiết kế CAD/3D (`Release v0.0.1` — đã nghiệm thu và vận hành thực tế trên phần cứng ZFS + WireGuard 2 tầng + Web Portal).
 
 ## Bắt đầu
 **Cài đặt từ máy trắng hoặc chưa có kinh nghiệm:** [Greenfield Setup — hướng dẫn tiếng Việt từ A đến Z](docs/GREENFIELD-SETUP.md).
@@ -31,8 +31,8 @@ Không commit token, mật khẩu, private key hoặc dữ liệu khách hàng. 
 - [Employee installation and daily usage](client-setup/README.md)
 - Double-click `client-setup/install.cmd`, import individual VPN config, activate VPN, then run `connect-storage.cmd` as normal user.
 
-## Local Web Portal
-See [Web Portal](web-portal/README.md). Docker Lab menu 12 (portal) hoặc 13 (VPN + portal), or sudo bash web-portal/start.sh on the server. Localhost:8080 only; MVP, testing pending.
+## Web Portal Quản Trị
+Xem [Web Portal](web-portal/README.md). Chạy `sudo bash web-portal/start.sh --lan --service` trên server (truy cập qua LAN `:8080` hoặc Admin VPN `http://10.10.10.1:8080`), đăng nhập trang `/login` bằng mật khẩu động theo ngày (`DDMMYYYY!@#`), cấp phát trọn gói Client Kit `.zip` tự lưu khóa Windows Credential Vault (`CredWriteW`) và phân quyền dự án tức thời không gián đoạn.
 
 ## Remote administration
 Setup menu 11 → 2: XFCE + TeamViewer Host (optional, commercial license). See [Greenfield Setup](docs/GREENFIELD-SETUP.md#teamviewer-host-quản-trị-từ-xa-tùy-chọn).

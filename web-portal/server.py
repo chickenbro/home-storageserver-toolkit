@@ -797,9 +797,9 @@ def build_user_kit_bytes(username, requested_peer=""):
         raise ValueError(f"Cannot export onboarding kit for disabled user '{username}'")
     saved_pw = read_client_secrets().get(username, "")
     if not saved_pw:
-        raise ValueError(
-            f"No saved SMB password for '{username}' yet. Click 'Password' to set a password first."
-        )
+        saved_pw = secrets.token_urlsafe(18)
+        run(["smbpasswd", "-s", username], saved_pw + "\n" + saved_pw + "\n")
+        save_client_secret(username, saved_pw)
 
     peer_name = ""
     conf_text = ""
@@ -979,6 +979,10 @@ def execute_locked(f, admin):
 
     if action in ("user", "create-user"):
         pw = one("password")
+        if not pw:
+            pw = secrets.token_urlsafe(18)
+        else:
+            validate_password_strength(pw)
         want_vpn = one("create_vpn") == "1"
         vpn_scope = one("vpn_scope") or "storage"
         vpn_host = one("vpn_hostname")
@@ -989,7 +993,6 @@ def execute_locked(f, admin):
             )
         if user in db["users"] or admin.user_exists(user):
             raise ValueError(f"User '{user}' already exists")
-        validate_password_strength(pw)
         selected_roles = ensure_subset(
             many("values") or many("roles"), ROLES, "role", allow_empty=False
         )

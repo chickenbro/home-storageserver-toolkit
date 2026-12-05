@@ -649,7 +649,6 @@
                 <div class="row-actions">
                   ${!u.disabled ? `<button type="button" class="btn btn-sm" data-kit-user="${escHtml(u.username)}" title="Download VPN + 1-Click Mount ZIP for Windows &amp; macOS">📦 Client Kit</button>` : ""}
                   <button type="button" class="btn btn-secondary btn-sm" data-edit-user="${escHtml(u.username)}">Edit Access</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-pw-user="${escHtml(u.username)}">Password</button>
                   <button type="button" class="btn ${u.disabled ? "btn-secondary" : "btn-danger"} btn-sm" data-toggle-user="${escHtml(u.username)}" data-disabled="${u.disabled ? "1" : "0"}">
                     ${u.disabled ? "Enable" : "Disable"}
                   </button>
@@ -1473,21 +1472,12 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       `
       : "";
     openModal(
-      "Create SMB User",
+      "Create User (Passwordless Auto-Key)",
       `
         <div class="field">
           <label for="cu-user">Username</label>
           <input id="cu-user" placeholder="e.g. designer01" autocomplete="off" required>
-          <span class="field-hint">Lowercase a–z, digits, underscore (max 24 chars).</span>
-        </div>
-        <div class="field">
-          <label for="cu-pw">SMB Password (12–128 characters)</label>
-          <div style="display:flex;gap:6px">
-            <input id="cu-pw" type="password" style="flex:1" placeholder="Minimum 12 characters" autocomplete="new-password" required>
-            <button type="button" class="btn btn-secondary btn-sm" id="cu-show">Show</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="cu-gen">Generate</button>
-          </div>
-          <span class="field-hint" id="cu-len">0 / 12+ characters</span>
+          <span class="field-hint">Lowercase a–z, digits, underscore (max 24 chars). Access key is embedded automatically inside the Client Kit — user never needs to enter a password.</span>
         </div>
         <div class="field">
           <label>Roles</label>
@@ -1509,8 +1499,6 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       `,
       (body, footer) => {
         bindAccessPreview(body);
-        const pw = $("#cu-pw", body);
-        const hint = $("#cu-len", body);
         const vpnCb = $("#cu-vpn", body);
         const vpnOpts = $("#cu-vpn-opts", body);
         const vpnScopeSel = $("#cu-vpn-scope", body);
@@ -1533,30 +1521,11 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
             vpnOpts.style.display = vpnCb.checked ? "grid" : "none";
           });
         }
-        const upd = () => {
-          hint.textContent = pw.value.length + " chars " + (pw.value.length >= 12 ? "✓ Valid" : "(min 12)");
-          hint.style.color = pw.value.length >= 12 ? "var(--green)" : "var(--text-muted)";
-        };
-        pw.addEventListener("input", upd);
-        $("#cu-show", body).addEventListener("click", (e) => {
-          const s = pw.type === "password";
-          pw.type = s ? "text" : "password";
-          e.currentTarget.textContent = s ? "Hide" : "Show";
-        });
-        $("#cu-gen", body).addEventListener("click", () => {
-          pw.value = generateStrongPassword();
-          pw.type = "text";
-          $("#cu-show", body).textContent = "Hide";
-          upd();
-          copyText(pw.value);
-          toast("Generated 20-char password (copied)", "info");
-        });
         $("#cu-save", footer).addEventListener("click", async (e) => {
           const user = $("#cu-user", body).value.trim();
-          const createdPw = pw.value;
           const roles = $$("input[name='roles']:checked", body).map((i) => i.value);
           const projects = $$("input[name='projects']:checked", body).map((i) => i.value);
-          const payload = { action: "create-user", user, password: createdPw, roles, projects };
+          const payload = { action: "create-user", user, roles, projects };
           if (vpnCb && vpnCb.checked) {
             payload.create_vpn = "1";
             payload.vpn_hostname = ($("#cu-vpn-host", body)?.value || "").trim();
@@ -1564,20 +1533,19 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
             payload.vpn_scope = ($("#cu-vpn-scope", body)?.value || "storage").trim();
           }
           await apiAction(payload, e.currentTarget);
-          showClientKitModal(user, createdPw);
+          showClientKitModal(user, true);
         });
       }
     );
   }
 
-  function showClientKitModal(username, newlySetPassword = "") {
+  function showClientKitModal(username, justCreated = false) {
     const u = S.users.find((x) => x.username === username);
     if (!u) return;
     const vpn = S.vpn || { enabled: false, peers: [], next_octet: 3, default_endpoint: "" };
     const availPeers = (vpn.peers || []).filter((p) => p.has_conf);
     const matchingPeer = availPeers.find((p) => p.name === username);
     const selectedDefaultPeer = matchingPeer ? matchingPeer.name : "";
-    const hasPw = Boolean(u.has_saved_password || newlySetPassword);
 
     const shareBadges = S.projects
       .map((p) => {
@@ -1588,27 +1556,11 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       .filter(Boolean)
       .join(" ");
 
-    const credBanner = newlySetPassword
+    const readyBanner = justCreated
       ? `
-        <div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-          <div>
-            <strong>✅ User <span class="mono">${escHtml(username)}</span> is ready!</strong><br>
-            <span style="font-size:12.5px">SMB password is saved inside the mount scripts — client only needs to import VPN &amp; double-click!</span>
-          </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="ck-copy-creds">📋 Copy Credentials</button>
-        </div>
-      `
-      : "";
-
-    const missingPwBox = !hasPw
-      ? `
-        <div class="banner error" style="margin-bottom:10px">
-          <div style="margin-bottom:8px"><strong>Set SMB Password Once:</strong> Account <span class="mono">${escHtml(username)}</span> was created before auto-script credentials were enabled. Enter/generate its SMB password below so the mount script includes it:</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <input id="ck-pw-in" type="text" style="flex:1;min-width:180px" placeholder="12–128 char SMB password">
-            <button type="button" class="btn btn-secondary btn-sm" id="ck-pw-gen">Generate</button>
-            <button type="button" class="btn btn-sm" id="ck-pw-save">Save Password</button>
-          </div>
+        <div class="banner">
+          <strong>✅ User <span class="mono">${escHtml(username)}</span> is ready!</strong><br>
+          <span style="font-size:12.5px">Passwordless auto-key is embedded inside the kit — client only imports VPN (if remote) &amp; double-clicks once. Never asks for password even after restarting PC!</span>
         </div>
       `
       : "";
@@ -1639,8 +1591,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
     openModal(
       "Client Onboarding Kit (.zip) — " + username,
       `
-        ${credBanner}
-        ${missingPwBox}
+        ${readyBanner}
         <div class="field">
           <label for="ck-peer">Bundled WireGuard VPN Profile</label>
           <select id="ck-peer">${peerOptions}</select>
@@ -1652,24 +1603,19 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         </div>
         <div class="preview-box" style="font-size:12.5px;color:var(--text-secondary);line-height:1.65">
           <div style="font-size:11px;font-weight:650;color:#ffffff;margin-bottom:4px;text-transform:uppercase">Included in <span class="mono">${escHtml(username)}-storage-kit.zip</span></div>
-          <div>• <span class="mono">Mount-LAN-Windows.bat</span> &amp; <span class="mono">Mount-LAN-macOS.inetloc / .command</span> — Mounts 1 single virtual drive <span class="mono">Z:\</span> (<span class="mono">STORAGE</span>) over LAN without VPN</div>
-          <div>• <span class="mono">Mount-VPN-Windows.bat</span> &amp; <span class="mono">Mount-VPN-macOS.inetloc / .command</span> — Mounts 1 single virtual drive <span class="mono">Z:\</span> (<span class="mono">STORAGE</span>) over VPN (<span class="mono">10.10.10.1</span>)</div>
+          <div>• <span class="mono">Mount-LAN-Windows.bat</span> &amp; <span class="mono">Mount-LAN-macOS.command / .inetloc</span> — 1-click virtual drive <span class="mono">Z:\</span> over LAN (zero password, auto-remounts on restart)</div>
+          <div>• <span class="mono">Mount-VPN-Windows.bat</span> &amp; <span class="mono">Mount-VPN-macOS.command / .inetloc</span> — 1-click virtual drive <span class="mono">Z:\</span> over VPN (zero password, auto-remounts on restart)</div>
           <div>• <span class="mono">${escHtml(selectedDefaultPeer || username)}.conf</span> (+ QR <span class="mono">.svg</span>) — WireGuard VPN config</div>
         </div>
       `,
       `
         <button type="button" class="btn btn-secondary" data-close-modal>Close</button>
-        ${
-          hasPw
-            ? `<a class="btn" id="ck-download-link" style="text-decoration:none" href="/api/client-kit?user=${encodeURIComponent(username)}${selectedDefaultPeer ? "&peer=" + encodeURIComponent(selectedDefaultPeer) : "&peer=__none__"}" download="${escHtml(username)}-storage-kit.zip">⬇ Download ${escHtml(username)}-storage-kit.zip</a>`
-            : `<button type="button" class="btn" disabled title="Save SMB password above first">⬇ Download ${escHtml(username)}-storage-kit.zip</button>`
-        }
+        <a class="btn" id="ck-download-link" style="text-decoration:none" href="/api/client-kit?user=${encodeURIComponent(username)}${selectedDefaultPeer ? "&peer=" + encodeURIComponent(selectedDefaultPeer) : "&peer=__none__"}" download="${escHtml(username)}-storage-kit.zip">⬇ Download ${escHtml(username)}-storage-kit.zip</a>
       `,
       (body, footer) => {
         const peerSel = $("#ck-peer", body);
         const dlLink = $("#ck-download-link", footer);
         const syncHref = () => {
-          if (!dlLink) return;
           const val = peerSel.value;
           dlLink.href =
             "/api/client-kit?user=" +
@@ -1679,27 +1625,6 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
         };
         peerSel.addEventListener("change", syncHref);
         syncHref();
-
-        $("#ck-pw-gen", body)?.addEventListener("click", () => {
-          const inp = $("#ck-pw-in", body);
-          if (inp) {
-            inp.value = generateStrongPassword();
-            copyText(inp.value);
-            toast("Generated 20-char password (copied)", "info");
-          }
-        });
-        $("#ck-pw-save", body)?.addEventListener("click", async (ev) => {
-          const val = ($("#ck-pw-in", body)?.value || "").trim();
-          await apiAction({ action: "password", user: username, password: val }, ev.currentTarget);
-          showClientKitModal(username, val);
-        });
-
-        $("#ck-copy-creds", body)?.addEventListener("click", () => {
-          const srv = S.lab && !vpn.enabled ? "127.0.0.1" : "10.10.10.1";
-          const txt = `Storage Server: \\\\${srv}\nUsername: ${username}\nSMB Password: ${newlySetPassword}`;
-          copyText(txt);
-          toast("Copied credentials summary to clipboard", "info");
-        });
 
         $("#ck-gen-vpn", body)?.addEventListener("click", async (ev) => {
           await apiAction(
@@ -1712,7 +1637,7 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
             },
             ev.currentTarget
           );
-          showClientKitModal(username, newlySetPassword);
+          showClientKitModal(username, justCreated);
         });
       }
     );

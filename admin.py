@@ -116,12 +116,29 @@ def gs(p):
     return ["st_" + p.lower() + "_rw", "st_" + p.lower() + "_ro"]
 
 
+def _extract_old_shared_block():
+    if not C.is_file():
+        return ""
+    try:
+        raw = C.read_text(encoding="utf-8", errors="ignore")
+        m = re.search(
+            r"(^# BEGIN OLD-SHARED\b.*?^# END OLD-SHARED\b[^\n]*)",
+            raw,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        return m.group(1).strip() if m else ""
+    except OSError:
+        return ""
+
+
 def render_smb_conf(projects):
+    old_shared = _extract_old_shared_block()
+    guest_policy = "Bad User" if old_shared else "never"
     text = (
         "[global]\n"
         " server role = standalone server\n"
         " security = user\n"
-        " map to guest = never\n"
+        f" map to guest = {guest_policy}\n"
         " server min protocol = SMB3_00\n"
         " smb ports = 445\n"
         " access based share enum = yes\n"
@@ -135,6 +152,8 @@ def render_smb_conf(projects):
         " hide unreadable = yes\n"
         " hide dot files = yes\n"
         " inherit acls = yes\n"
+        " acl group control = yes\n"
+        " dos filemode = yes\n"
         " create mask = 0660\n"
         " force create mode = 0660\n"
         " directory mask = 2770\n"
@@ -171,6 +190,8 @@ def render_smb_conf(projects):
             f" read only = yes\n"
             f" write list = @{rw}\n"
             f" inherit acls = yes\n"
+            f" acl group control = yes\n"
+            f" dos filemode = yes\n"
             f" create mask = 0660\n"
             f" force create mode = 0660\n"
             f" directory mask = 2770\n"
@@ -178,6 +199,8 @@ def render_smb_conf(projects):
             f" map archive = no\n"
             f" guest ok = no\n"
         )
+    if old_shared:
+        text += "\n" + old_shared + "\n"
     return text
 
 
@@ -186,8 +209,78 @@ def apply_project_acl(p):
     d = str(B / p)
     call("chown", "root:" + rw, d)
     call("chmod", "2770", d)
-    call("setfacl", "-m", f"g:{ro}:rx", d)
-    call("setfacl", "-d", "-m", f"u::rwx,g::rwx,g:{ro}:rx,o::---", d)
+    call("setfacl", "-m", f"u::rwx,g::rwx,g:{ro}:rx,m::rwx,o::---", d)
+    call("setfacl", "-d", "-m", f"u::rwx,g::rwx,g:{ro}:rx,m::rwx,o::---", d)
+
+
+def repair_project_acl_recursive(p):
+    if not (B / p).exists():
+        return
+    rw, ro = gs(p)
+    d = str(B / p)
+    call("chown", "root:" + rw, d)
+    call("chgrp", "-R", rw, d)
+    call(
+        "find",
+        d,
+        "-name",
+        ".zfs",
+        "-prune",
+        "-o",
+        "-type",
+        "f",
+        "-exec",
+        "chmod",
+        "0660",
+        "{}",
+        "+",
+    )
+    call(
+        "find",
+        d,
+        "-name",
+        ".zfs",
+        "-prune",
+        "-o",
+        "-type",
+        "d",
+        "-exec",
+        "chmod",
+        "2770",
+        "{}",
+        "+",
+    )
+    call(
+        "find",
+        d,
+        "-name",
+        ".zfs",
+        "-prune",
+        "-o",
+        "-exec",
+        "setfacl",
+        "-m",
+        f"u::rwX,g::rwX,g:{ro}:rX,m::rwX,o::---",
+        "{}",
+        "+",
+    )
+    call(
+        "find",
+        d,
+        "-name",
+        ".zfs",
+        "-prune",
+        "-o",
+        "-type",
+        "d",
+        "-exec",
+        "setfacl",
+        "-d",
+        "-m",
+        f"u::rwx,g::rwx,g:{ro}:rx,m::rwx,o::---",
+        "{}",
+        "+",
+    )
 
 
 def save():

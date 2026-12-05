@@ -755,6 +755,7 @@
                 }</div>
               </div>
               <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn btn-secondary btn-sm" data-fix-acl="${escHtml(p.id)}" title="Normalize recursive Read/Write permissions for imported files">🔧 Fix Permissions</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-edit-share="${escHtml(p.id)}">Edit</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-browse-share="${escHtml(p.id)}">Browse Files &amp; ACL</button>
                 <button type="button" class="btn btn-danger btn-sm" data-delete-share="${escHtml(p.id)}" ${p.item_count > 0 ? 'disabled title="Share contains data — cannot delete non-empty project"' : 'title="Delete this empty project share"'}>Delete</button>
@@ -2167,6 +2168,10 @@ docker compose -p storage-lab exec storage smbclient //127.0.0.1/PRJ001 -U desig
       } else {
         showDisableModal(el.dataset.toggleUser);
       }
+      return;
+    }
+    if (el.dataset.fixAcl) {
+      await apiAction({ action: "fix-permissions", project: el.dataset.fixAcl }, el);
       return;
     }
     if (el.dataset.editShare) {

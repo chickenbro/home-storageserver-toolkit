@@ -1227,10 +1227,23 @@ def execute_locked(f, admin):
 
     if action == "reconcile":
         admin.sync()
-        append_audit("Reconciled POSIX groups, ACLs, and smb.conf")
+        if hasattr(admin, "repair_project_acl_recursive"):
+            for p in projects:
+                admin.repair_project_acl_recursive(p)
+        append_audit("Reconciled POSIX groups, recursive ACLs, and smb.conf")
         return {
-            "message": "Reconciled Linux groups, POSIX ACLs, and Samba configuration."
+            "message": "Reconciled Linux groups, recursive Read/Write ACLs, and Samba configuration."
         }
+
+    if action == "fix-permissions":
+        p = one("project").strip()
+        if not admin.valid_project_id(p) or p not in projects:
+            raise ValueError(f"Unknown project share '{p}'")
+        admin.sync()
+        if hasattr(admin, "repair_project_acl_recursive"):
+            admin.repair_project_acl_recursive(p)
+        append_audit(f"Repaired recursive Read/Write POSIX ACLs on '{p}'")
+        return {"message": f"Repaired recursive Read/Write permissions across '{p}'."}
 
     if action == "permissions":
         matrix = {
